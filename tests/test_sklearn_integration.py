@@ -21,6 +21,7 @@ from sklearn.preprocessing import StandardScaler
 from purgedcv import (
     BaseTemporalSplitter,
     CombinatorialPurgedCV,
+    PurgedGroupKFold,
     PurgedKFold,
     WalkForwardSplit,
 )
@@ -36,6 +37,11 @@ def _make_dataset(
     pred = pd.Series(pd.date_range("2024-01-01", periods=n, freq="D"))
     evalu = pred + pd.Timedelta(days=horizon_days)
     return X, y, pred, evalu
+
+
+def _contiguous_groups(n: int, n_groups: int = 8) -> NDArrayAny:
+    """Group labels in contiguous time blocks, for example one per patient."""
+    return np.repeat(np.arange(n_groups), -(-n // n_groups))[:n]
 
 
 @pytest.mark.e2e
@@ -57,14 +63,22 @@ def _make_dataset(
             prediction_times=pred,
             evaluation_times=evalu,
         ),
+        lambda pred, evalu: PurgedGroupKFold(
+            n_splits=4,
+            purge_horizon="1D",
+            embargo="1D",
+            prediction_times=pred,
+            evaluation_times=evalu,
+            groups=_contiguous_groups(len(pred)),
+        ),
     ],
-    ids=["WalkForwardSplit", "PurgedKFold"],
+    ids=["WalkForwardSplit", "PurgedKFold", "PurgedGroupKFold"],
 )
 def test_cross_val_score_accepts_splitter(
     make_cv: Callable[[pd.Series, pd.Series], BaseTemporalSplitter],
 ) -> None:
-    """WalkForwardSplit and PurgedKFold must produce one finite score per
-    fold under cross_val_score (no fold collapse expected)."""
+    """WalkForwardSplit, PurgedKFold and PurgedGroupKFold must produce one
+    finite score per fold under cross_val_score (no fold collapse expected)."""
     X, y, pred, evalu = _make_dataset()  # noqa: N806
     cv = make_cv(pred, evalu)
     scores = cross_val_score(
@@ -106,15 +120,27 @@ def test_cross_val_score_accepts_cpcv_without_non_adjacent_fold_collapse() -> No
 
 
 @pytest.mark.e2e
-def test_grid_search_cv_accepts_splitter() -> None:
+@pytest.mark.parametrize("grouped", [False, True], ids=["PurgedKFold", "PurgedGroupKFold"])
+def test_grid_search_cv_accepts_splitter(grouped: bool) -> None:
     X, y, pred, evalu = _make_dataset(n=80)  # noqa: N806
-    cv = PurgedKFold(
-        n_splits=4,
-        purge_horizon="1D",
-        embargo="1D",
-        prediction_times=pred,
-        evaluation_times=evalu,
-    )
+    cv: BaseTemporalSplitter
+    if grouped:
+        cv = PurgedGroupKFold(
+            n_splits=4,
+            purge_horizon="1D",
+            embargo="1D",
+            prediction_times=pred,
+            evaluation_times=evalu,
+            groups=_contiguous_groups(len(pred)),
+        )
+    else:
+        cv = PurgedKFold(
+            n_splits=4,
+            purge_horizon="1D",
+            embargo="1D",
+            prediction_times=pred,
+            evaluation_times=evalu,
+        )
     search = GridSearchCV(
         Ridge(),
         param_grid={"alpha": [0.1, 1.0, 10.0]},

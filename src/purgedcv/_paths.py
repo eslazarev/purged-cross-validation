@@ -14,7 +14,7 @@ from numbers import Real
 import numpy as np
 
 from ._typing import NDArrayAny
-from ._validation import _validate_integer, _validate_positional_indices
+from ._validation import _contiguous_blocks, _validate_integer, _validate_positional_indices
 
 
 def _holds_numbers(preds: NDArrayAny) -> bool:
@@ -120,14 +120,8 @@ def reconstruct_paths(
             f"fold count mismatch: expected {expected_folds} test-index arrays, "
             f"got {len(fold_test_indices)}."
         )
-    # Reconstruct the group blocks from n_samples + n_splits.
-    group_size, remainder = divmod(n_samples, n_splits)
-    cursor = 0
-    group_indices: list[NDArrayAny] = []
-    for k in range(n_splits):
-        sz = group_size + (1 if k < remainder else 0)
-        group_indices.append(np.arange(cursor, cursor + sz, dtype=np.int64))
-        cursor += sz
+    # Rebuild the group blocks with the layout that CombinatorialPurgedCV uses.
+    group_indices = _contiguous_blocks(n_samples, n_splits)
 
     fold_combos = list(combinations(range(n_splits), n_test_groups))
     fold_arrays: list[NDArrayAny] = []

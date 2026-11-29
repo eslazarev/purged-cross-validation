@@ -29,7 +29,7 @@ from scipy import stats
 
 from purgedcv._cpcv import CombinatorialPurgedCV
 from purgedcv._time import HorizonLike, _coerce_1d
-from purgedcv._validation import _validate_integer
+from purgedcv._validation import _contiguous_blocks, _validate_integer
 
 from ._typing import NDArrayAny, TimesLike
 
@@ -107,22 +107,6 @@ class PBOResult:
     slope: float
     is_oos_performance: NDArrayAny
     n_combos: int
-
-
-def _contiguous_blocks(n_obs: int, n_splits: int) -> list[NDArrayAny]:
-    """Partition ``range(n_obs)`` into ``n_splits`` contiguous blocks.
-
-    Matches `CombinatorialPurgedCV._iter_test_indices` exactly so the
-    no-purge fast path and the purged splitter path agree on block layout.
-    """
-    block_size, remainder = divmod(n_obs, n_splits)
-    cursor = 0
-    blocks: list[NDArrayAny] = []
-    for k in range(n_splits):
-        size = block_size + (1 if k < remainder else 0)
-        blocks.append(np.arange(cursor, cursor + size, dtype=np.int64))
-        cursor += size
-    return blocks
 
 
 def _iter_is_oos(

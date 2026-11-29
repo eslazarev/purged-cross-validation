@@ -12,7 +12,7 @@ import pandas as pd
 
 from purgedcv._base import BaseTemporalSplitter
 from purgedcv._time import HorizonLike
-from purgedcv._validation import _validate_integer
+from purgedcv._validation import _contiguous_blocks, _validate_integer
 
 from ._typing import ArrayLike1D, NDArrayAny, TimesLike
 
@@ -110,16 +110,7 @@ class PurgedKFold(BaseTemporalSplitter):
         return self.n_splits
 
     def _iter_test_indices(self, n_samples: int) -> list[NDArrayAny]:
-        fold_size, remainder = divmod(n_samples, self.n_splits)
-        # Distribute the remainder across the first `remainder` folds so
-        # all samples are used and fold sizes differ by at most 1.
-        cursor = 0
-        out: list[NDArrayAny] = []
-        for k in range(self.n_splits):
-            sz = fold_size + (1 if k < remainder else 0)
-            out.append(np.arange(cursor, cursor + sz, dtype=np.int64))
-            cursor += sz
-        return out
+        return _contiguous_blocks(n_samples, self.n_splits)
 
 
 class PurgedGroupKFold(BaseTemporalSplitter):
@@ -246,14 +237,9 @@ class PurgedGroupKFold(BaseTemporalSplitter):
                 "This is an internal invariant violation."
             )
         groups_array = np.asarray(self._groups)
-        n_groups = len(self._unique_groups)
-        block_size, remainder = divmod(n_groups, self.n_splits)
-        cursor = 0
         out: list[NDArrayAny] = []
-        for k in range(self.n_splits):
-            sz = block_size + (1 if k < remainder else 0)
-            block = self._unique_groups[cursor : cursor + sz]
-            cursor += sz
+        for positions in _contiguous_blocks(len(self._unique_groups), self.n_splits):
+            block = [self._unique_groups[i] for i in positions]
             mask = np.isin(groups_array, block)
             out.append(np.where(mask)[0].astype(np.int64))
         return out

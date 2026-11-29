@@ -67,6 +67,21 @@ def purge(
     n_samples = len(prediction_times)
     train_idx = _validate_positional_indices("train_idx", train_idx, n_samples=n_samples)
     test_idx = _validate_positional_indices("test_idx", test_idx, n_samples=n_samples)
+    return _purge_indices(train_idx, test_idx, prediction_times, evaluation_times, horizon)
+
+
+def _purge_indices(
+    train_idx: NDArrayAny,
+    test_idx: NDArrayAny,
+    prediction_times: NDArrayAny,
+    evaluation_times: NDArrayAny,
+    horizon: pd.Timedelta,
+) -> NDArrayAny:
+    """Purge core for inputs that [`purge`][purgedcv.purge] already validated.
+
+    The splitters call this once per fold with times they validated at
+    construction, so the per-fold cost is the overlap test alone.
+    """
     if len(train_idx) == 0 or len(test_idx) == 0:
         return np.asarray(train_idx)
 

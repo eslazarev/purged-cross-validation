@@ -133,6 +133,33 @@ def apply_embargo(
     n_samples = len(prediction_times)
     train_idx = _validate_positional_indices("train_idx", train_idx, n_samples=n_samples)
     test_idx = _validate_positional_indices("test_idx", test_idx, n_samples=n_samples)
+    return _embargo_indices(
+        train_idx,
+        test_idx,
+        prediction_times,
+        evaluation_times,
+        duration=duration,
+        observations=observations,
+        fraction=fraction,
+    )
+
+
+def _embargo_indices(
+    train_idx: NDArrayAny,
+    test_idx: NDArrayAny,
+    prediction_times: NDArrayAny,
+    evaluation_times: NDArrayAny,
+    *,
+    duration: pd.Timedelta | None,
+    observations: int | None,
+    fraction: float | None,
+) -> NDArrayAny:
+    """Embargo core for inputs that [`apply_embargo`][purgedcv.apply_embargo] already validated.
+
+    Exactly one of ``duration``, ``observations`` and ``fraction`` may be
+    set, or none of them. The splitters call this once per fold.
+    """
+    n_samples = len(prediction_times)
     if len(train_idx) == 0 or len(test_idx) == 0:
         return np.asarray(train_idx)
     if duration is None and observations is None and fraction is None:
