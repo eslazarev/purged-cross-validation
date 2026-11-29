@@ -114,6 +114,16 @@ class TestPurgeBasic:
         with pytest.raises((TypeError, ValueError)):
             purge(train_idx, np.array([5]), pred, evalu)
 
+    @pytest.mark.parametrize("dtype", [np.uint8, np.uint32, np.uint64])
+    def test_accepts_unsigned_index_arrays(self, dtype: type) -> None:
+        """numpy 1.x ``bincount`` rejects uint64, so the duplicate check casts first."""
+        pred, evalu = _make_horizon_dataset(horizon_days=1)
+        train_idx: NDArrayAny = np.array([0, 1, 2, 18], dtype=dtype)
+        result = purge(train_idx, np.arange(10, 14, dtype=dtype), pred, evalu)
+        np.testing.assert_array_equal(result, [0, 1, 2, 18])
+        with pytest.raises(ValueError, match="duplicate"):
+            purge(np.array([1, 1], dtype=dtype), np.array([5], dtype=dtype), pred, evalu)
+
     def test_rejects_malformed_times_on_direct_call(self) -> None:
         pred = pd.Series([1, 2, 3])
         evalu = pd.Series([2, 3, 4])

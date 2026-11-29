@@ -19,7 +19,7 @@ from sklearn.base import clone
 from purgedcv._base import BaseTemporalSplitter
 from purgedcv._paths import reconstruct_paths
 from purgedcv._time import HorizonLike
-from purgedcv._validation import _validate_integer
+from purgedcv._validation import _contiguous_blocks, _validate_integer
 
 from ._typing import NDArrayAny, TimesLike
 
@@ -149,13 +149,7 @@ class CombinatorialPurgedCV(BaseTemporalSplitter):
         return comb(self.n_splits, self.n_test_groups)
 
     def _iter_test_indices(self, n_samples: int) -> list[NDArrayAny]:
-        group_size, remainder = divmod(n_samples, self.n_splits)
-        cursor = 0
-        group_indices: list[NDArrayAny] = []
-        for k in range(self.n_splits):
-            sz = group_size + (1 if k < remainder else 0)
-            group_indices.append(np.arange(cursor, cursor + sz, dtype=np.int64))
-            cursor += sz
+        group_indices = _contiguous_blocks(n_samples, self.n_splits)
         return [
             np.concatenate([group_indices[i] for i in combo])
             for combo in combinations(range(self.n_splits), self.n_test_groups)

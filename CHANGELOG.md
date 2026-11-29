@@ -30,6 +30,12 @@ Plan is listed under the published version it shipped in.
 
 - CI and the contributor install command include the `optuna` extra, so the
   Optuna cookbook e2e test runs instead of being skipped.
+- Splitters no longer re-validate their times and their purge and embargo
+  settings inside every fold, and no longer repeat the index checks of
+  `purge` and `apply_embargo` there. They check the settings once per
+  `split()` call. Each fold still runs 3 index checks, on the test, candidate
+  and final training indices. `PurgedKFold(10).split` on
+  1,000,000 rows runs about 3 times faster. The folds are unchanged.
 
 ## [1.0.0] - 2026-11-16
 
