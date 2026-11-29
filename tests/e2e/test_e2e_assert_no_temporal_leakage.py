@@ -97,3 +97,20 @@ def test_subprocess_fresh_interpreter_diagnostic() -> None:
     )
     assert result.stdout.strip() == "OK"
     assert result.stderr == ""
+
+
+@pytest.mark.e2e
+def test_user_story_zero_length_labels_agree_with_horizons_overlap() -> None:
+    """A reviewer audits a split where the test labels resolve at the
+    prediction instant (``evaluation == prediction``). Those labels are
+    empty, so the assertion and ``horizons_overlap`` give the same answer:
+    no overlap with the training label that spans those instants."""
+    from purgedcv import horizons_overlap
+
+    pred = pd.Series(pd.date_range("2024-01-01", periods=10, freq="D"))
+    evalu = pred + pd.Timedelta(days=1)
+    evalu[3] = pred[6]  # training row 3 spans days 3, 4 and 5
+    evalu[4] = pred[4]
+    evalu[5] = pred[5]
+    assert_no_temporal_leakage(np.arange(0, 4), np.array([4, 5]), pred, evalu)
+    assert not horizons_overlap(pred[4], evalu[4], pred[3], evalu[3])

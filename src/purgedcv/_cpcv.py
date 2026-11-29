@@ -96,10 +96,10 @@ class CombinatorialPurgedCV(BaseTemporalSplitter):
                 set in each fold. Must be in ``[1, n_splits - 1]``.
             prediction_times: Per-sample prediction times.
             evaluation_times: Per-sample evaluation times.
-            purge_horizon: Symmetric padding around the test fold's
-                label window; training rows whose label horizon overlaps
-                the padded test horizon are dropped. ``None`` means no
-                purge.
+            purge_horizon: Extra padding added to each side of the test
+                label window, on top of the overlap purge that
+                ``evaluation_times`` already drives. ``None`` means zero
+                padding. Overlapping labels are still purged.
             embargo: Post-test embargo duration; training rows whose
                 prediction time falls in any closed window
                 ``[test_evaluation_time, test_evaluation_time + embargo]``

@@ -151,6 +151,11 @@ def horizons_overlap(
     Touching intervals (``a_end == b_start``) do NOT overlap. The function
     is symmetric in its arguments.
 
+    A zero-length interval (``start == end``) is empty, so it overlaps
+    nothing, not even an interval that contains its instant. Purge and the
+    leakage diagnostics apply the same rule. As a result,
+    ``evaluation_times == prediction_times`` purges no rows.
+
     Examples:
         >>> import pandas as pd
         >>> from purgedcv import horizons_overlap
@@ -178,6 +183,8 @@ def horizons_overlap(
         raise ValueError(f"a_end ({a_end}) must be greater than or equal to a_start ({a_start}).")
     if b_end < b_start:
         raise ValueError(f"b_end ({b_end}) must be greater than or equal to b_start ({b_start}).")
+    if a_end == a_start or b_end == b_start:
+        return False  # an empty interval overlaps nothing, as in purge
     return not (a_end <= b_start or b_end <= a_start)
 
 

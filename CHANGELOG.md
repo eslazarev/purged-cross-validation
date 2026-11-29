@@ -17,6 +17,11 @@ Plan is listed under the published version it shipped in.
   zero label overlap.
 - The `check-yaml` pre-commit hook accepts the `!!python/name` tag in
   `mkdocs.yml`. Before, it rejected the file on every run.
+- `horizons_overlap` returns `False` when either interval is empty, which is
+  the rule that purge and the leakage diagnostics already apply. Before, it
+  reported an overlap for a zero-length interval inside another interval.
+  This is a behavior change for code that calls `horizons_overlap` directly.
+  Purge, embargo and the folds do not change.
 
 ### Security
 
@@ -36,6 +41,15 @@ Plan is listed under the published version it shipped in.
   `split()` call. Each fold still runs 3 index checks, on the test, candidate
   and final training indices. `PurgedKFold(10).split` on
   1,000,000 rows runs about 3 times faster. The folds are unchanged.
+
+### Documentation
+
+- The `purge_horizon` parameter of every splitter is described as extra
+  padding on top of the overlap purge that `evaluation_times` drives.
+  `None` means zero padding, and overlapping labels are still purged.
+- `PurgedGroupKFold` states that groups must not share a time range. On a
+  panel where every asset covers the same dates, purge empties every training
+  fold.
 
 ## [1.0.0] - 2026-11-16
 

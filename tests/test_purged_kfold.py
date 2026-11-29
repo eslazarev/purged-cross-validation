@@ -240,6 +240,22 @@ class TestPurgedGroupKFold:
         for train_idx, test_idx in cv.split(X):
             assert_no_temporal_leakage(train_idx, test_idx, pred, evalu, purge_horizon="3D")
 
+    def test_shared_date_asset_panel_empties_every_train_fold(self) -> None:
+        """Documented limit: assets that share dates cannot be split by asset.
+
+        20 assets x 100 shared dates, rows sorted by date. Each training row
+        has a test row with the same label window, so purge drops it.
+        """
+        dates = pd.date_range("2024-01-01", periods=100, freq="D")
+        pred = pd.Series(np.repeat(dates, 20))
+        evalu = pred + pd.Timedelta(days=1)
+        assets = pd.Series(np.tile(np.arange(20), 100))
+        cv = PurgedGroupKFold(
+            n_splits=5, prediction_times=pred, evaluation_times=evalu, groups=assets
+        )
+        train_sizes = [len(train) for train, _ in cv.split(np.zeros((len(pred), 1)))]
+        assert train_sizes == [0, 0, 0, 0, 0]
+
     def test_rejects_n_splits_exceeding_unique_groups(self) -> None:
         pred = pd.Series(pd.date_range("2024-01-01", periods=10, freq="D"))
         evalu = pred + pd.Timedelta(days=1)
