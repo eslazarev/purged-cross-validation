@@ -61,6 +61,20 @@ def test_user_story_nat_values_rejected() -> None:
 
 
 @pytest.mark.e2e
+def test_user_story_mixed_timezone_awareness_rejected() -> None:
+    """Mixing tz-aware prediction_times with tz-naive evaluation_times would
+    shift label horizons by the UTC offset and hide temporal leakage."""
+    from purgedcv import PurgedKFold
+
+    pred = pd.date_range("2024-01-01", periods=10, freq="D", tz="America/New_York")
+    evalu = pd.date_range("2024-01-02 02:00", periods=10, freq="D")
+    with pytest.raises(ValueError, match="timezone"):
+        validate_times(pred, evalu)
+    with pytest.raises(ValueError, match="timezone"):
+        PurgedKFold(2, prediction_times=pred, evaluation_times=evalu)
+
+
+@pytest.mark.e2e
 def test_subprocess_fresh_interpreter_validate_clean_path() -> None:
     snippet = textwrap.dedent("""\
         import pandas as pd

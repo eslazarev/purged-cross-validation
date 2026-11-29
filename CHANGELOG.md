@@ -11,6 +11,11 @@ Plan is listed under the published version it shipped in.
 
 ### Fixed
 
+- `validate_times`, the splitters, `purge`, `apply_embargo`, diagnostics, and
+  `probability_of_backtest_overfitting` now reject mixing timezone-aware and
+  timezone-naive timestamps instead of silently shifting horizons by the UTC
+  offset. Python sequences of timezone-aware `datetime`/`Timestamp` objects are
+  now normalized to UTC alongside pandas and polars inputs.
 - `tools/competitor_benchmark.py` no longer sets `purge_horizon` on top of
   `evaluation_times` for the three purgedcv splitters, which purged twice the
   label horizon. The purgedcv rows now keep more training rows, still with

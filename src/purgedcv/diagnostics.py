@@ -22,7 +22,7 @@ import pandas as pd
 from purgedcv._base import BaseTemporalSplitter
 from purgedcv._embargo import _positional_embargo_mask, _validate_embargo_modes
 from purgedcv._intervals import overlaps_any_half_open_interval, points_in_any_closed_interval
-from purgedcv._time import HorizonLike, _coerce_1d, parse_horizon, validate_times
+from purgedcv._time import HorizonLike, _coerce_1d, _coerce_and_validate_times, parse_horizon
 from purgedcv._validation import _validate_positional_indices
 from purgedcv.exceptions import (
     EmbargoViolationError,
@@ -321,9 +321,9 @@ def assert_no_temporal_leakage(
         >>> assert_no_temporal_leakage(np.arange(5), np.arange(10, 15), pred, evalu)
     """
     horizon = parse_horizon(purge_horizon) if purge_horizon is not None else pd.Timedelta(0)
-    prediction_times = _coerce_1d(prediction_times, name="prediction_times")
-    evaluation_times = _coerce_1d(evaluation_times, name="evaluation_times")
-    validate_times(prediction_times, evaluation_times, require_monotonic=False)
+    prediction_times, evaluation_times = _coerce_and_validate_times(
+        prediction_times, evaluation_times, require_monotonic=False
+    )
     n_samples = len(prediction_times)
     train_idx = _validate_positional_indices("train_idx", train_idx, n_samples=n_samples)
     test_idx = _validate_positional_indices("test_idx", test_idx, n_samples=n_samples)
@@ -384,9 +384,9 @@ def assert_embargo_respected(
             "assert_embargo_respected requires one of embargo, "
             "embargo_observations, or embargo_fraction."
         )
-    prediction_times = _coerce_1d(prediction_times, name="prediction_times")
-    evaluation_times = _coerce_1d(evaluation_times, name="evaluation_times")
-    validate_times(prediction_times, evaluation_times, require_monotonic=False)
+    prediction_times, evaluation_times = _coerce_and_validate_times(
+        prediction_times, evaluation_times, require_monotonic=False
+    )
     n_samples = len(prediction_times)
     train_idx = _validate_positional_indices("train_idx", train_idx, n_samples=n_samples)
     test_idx = _validate_positional_indices("test_idx", test_idx, n_samples=n_samples)
@@ -497,9 +497,9 @@ def compute_overlap_fraction(
         1.0
     """
     horizon = parse_horizon(purge_horizon) if purge_horizon is not None else pd.Timedelta(0)
-    prediction_times = _coerce_1d(prediction_times, name="prediction_times")
-    evaluation_times = _coerce_1d(evaluation_times, name="evaluation_times")
-    validate_times(prediction_times, evaluation_times, require_monotonic=False)
+    prediction_times, evaluation_times = _coerce_and_validate_times(
+        prediction_times, evaluation_times, require_monotonic=False
+    )
     n_samples = len(prediction_times)
     train_idx = _validate_positional_indices("train_idx", train_idx, n_samples=n_samples)
     test_idx = _validate_positional_indices("test_idx", test_idx, n_samples=n_samples)

@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 from purgedcv._intervals import points_in_any_closed_interval
-from purgedcv._time import HorizonLike, _coerce_1d, parse_horizon, validate_times
+from purgedcv._time import HorizonLike, _coerce_and_validate_times, parse_horizon
 from purgedcv._validation import _validate_integer, _validate_positional_indices
 
 from ._typing import NDArrayAny, TimesLike
@@ -127,9 +127,9 @@ def apply_embargo(
     duration, observations, fraction = _validate_embargo_modes(
         embargo, embargo_observations, embargo_fraction
     )
-    prediction_times = _coerce_1d(prediction_times, name="prediction_times")
-    evaluation_times = _coerce_1d(evaluation_times, name="evaluation_times")
-    validate_times(prediction_times, evaluation_times, require_monotonic=False)
+    prediction_times, evaluation_times = _coerce_and_validate_times(
+        prediction_times, evaluation_times, require_monotonic=False
+    )
     n_samples = len(prediction_times)
     train_idx = _validate_positional_indices("train_idx", train_idx, n_samples=n_samples)
     test_idx = _validate_positional_indices("test_idx", test_idx, n_samples=n_samples)

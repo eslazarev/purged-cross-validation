@@ -29,7 +29,7 @@ from purgedcv.exceptions import (
     TemporalLeakageError,
 )
 
-__version__ = "1.0.2"
+__version__ = "1.0.3"
 
 __all__ = [
     "ArrayLike1D",
