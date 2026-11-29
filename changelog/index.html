@@ -2320,6 +2320,12 @@ Plan is listed under the published version it shipped in.</p>
 <ul>
 <li>CI and the contributor install command include the <code>optuna</code> extra, so the
   Optuna cookbook e2e test runs instead of being skipped.</li>
+<li>Splitters no longer re-validate their times and their purge and embargo
+  settings inside every fold, and no longer repeat the index checks of
+  <code>purge</code> and <code>apply_embargo</code> there. They check the settings once per
+  <code>split()</code> call. Each fold still runs 3 index checks, on the test, candidate
+  and final training indices. <code>PurgedKFold(10).split</code> on
+  1,000,000 rows runs about 3 times faster. The folds are unchanged.</li>
 </ul>
 <h2 id="100-2026-11-16"><a href="https://github.com/eslazarev/purged-cross-validation/releases/tag/v1.0.0">1.0.0</a> - 2026-11-16<a class="headerlink" href="#100-2026-11-16" title="Permanent link">&para;</a></h2>
 <p>First stable release. <code>purgedcv</code> passed pyOpenSci peer review
