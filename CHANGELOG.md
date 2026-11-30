@@ -11,11 +11,8 @@ Plan is listed under the published version it shipped in.
 
 ### Fixed
 
-- `validate_times`, the splitters, `purge`, `apply_embargo`, diagnostics, and
-  `probability_of_backtest_overfitting` now reject mixing timezone-aware and
-  timezone-naive timestamps instead of silently shifting horizons by the UTC
-  offset. Python sequences of timezone-aware `datetime`/`Timestamp` objects are
-  now normalized to UTC alongside pandas and polars inputs.
+- Python sequences of timezone-aware `datetime`/`Timestamp` objects are now
+  normalized to UTC alongside pandas and polars inputs.
 - `tools/competitor_benchmark.py` no longer sets `purge_horizon` on top of
   `evaluation_times` for the three purgedcv splitters, which purged twice the
   label horizon. The purgedcv rows now keep more training rows, still with
@@ -33,6 +30,13 @@ Plan is listed under the published version it shipped in.
 
 ### Changed
 
+- `validate_times`, the splitters, `purge`, `apply_embargo`, diagnostics, and
+  `probability_of_backtest_overfitting` now reject mixing timezone-aware and
+  timezone-naive timestamps. Calls where one of `prediction_times` and
+  `evaluation_times` has a timezone and the other does not were accepted
+  before and now raise `ValueError`. Those calls converted the aware side to
+  UTC and compared it with the naive clock, which shifted label horizons by
+  the UTC offset.
 - CI and the contributor install command include the `optuna` extra, so the
   Optuna cookbook e2e test runs instead of being skipped.
 - Splitters no longer re-validate their times and their purge and embargo
