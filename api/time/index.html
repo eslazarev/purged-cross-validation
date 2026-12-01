@@ -1303,10 +1303,11 @@ is symmetric in its arguments.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>on length mismatch, non-temporal dtype, NaT values,
-<code>evaluation_times &lt; prediction_times</code> at any row, or (when
-<code>require_monotonic</code>) non-monotonic prediction times. The
-error message names the offending row index when applicable.</p>
+                <p>on length mismatch, non-temporal dtype, mixed timezone
+awareness, NaT values, <code>evaluation_times &lt; prediction_times</code> at
+any row, or (when <code>require_monotonic</code>) non-monotonic prediction
+times. The error message names the offending row index when
+applicable.</p>
               </div>
             </td>
           </tr>
