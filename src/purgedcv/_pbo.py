@@ -28,7 +28,7 @@ import numpy as np
 from scipy import stats
 
 from purgedcv._cpcv import CombinatorialPurgedCV
-from purgedcv._time import HorizonLike, _coerce_1d
+from purgedcv._time import HorizonLike, _coerce_1d_with_tz
 from purgedcv._validation import _contiguous_blocks, _validate_integer
 
 from ._typing import NDArrayAny, TimesLike
@@ -327,17 +327,28 @@ def probability_of_backtest_overfitting(
     # check and the split loop operate on validated 1-D numpy arrays. A scalar
     # or 2-D input is rejected here with a clear message rather than failing
     # later inside len().
-    pred = (
-        _coerce_1d(prediction_times, name="prediction_times")
+    pred_with_tz = (
+        _coerce_1d_with_tz(prediction_times, name="prediction_times")
         if prediction_times is not None
         else None
     )
-    evalu = (
-        _coerce_1d(evaluation_times, name="evaluation_times")
+    evalu_with_tz = (
+        _coerce_1d_with_tz(evaluation_times, name="evaluation_times")
         if evaluation_times is not None
         else None
     )
+    pred = pred_with_tz[0] if pred_with_tz is not None else None
+    evalu = evalu_with_tz[0] if evalu_with_tz is not None else None
     matrix, n_configs, n_obs = _validate_pbo_inputs(returns, n_splits, pred, evalu)
+    if (
+        pred_with_tz is not None
+        and evalu_with_tz is not None
+        and pred_with_tz[1] != evalu_with_tz[1]
+    ):
+        raise ValueError(
+            "prediction_times and evaluation_times must both be timezone-aware "
+            "or both be timezone-naive."
+        )
 
     logits: list[float] = []
     is_perf_best: list[float] = []
