@@ -809,6 +809,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#documentation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Documentation
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -838,7 +849,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#documentation" class="md-nav__link">
+  <a href="#documentation_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Documentation
@@ -888,7 +899,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#documentation_1" class="md-nav__link">
+  <a href="#documentation_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Documentation
@@ -927,7 +938,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#documentation_2" class="md-nav__link">
+  <a href="#documentation_3" class="md-nav__link">
     <span class="md-ellipsis">
       
         Documentation
@@ -955,7 +966,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#documentation_3" class="md-nav__link">
+  <a href="#documentation_4" class="md-nav__link">
     <span class="md-ellipsis">
       
         Documentation
@@ -994,7 +1005,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#documentation_4" class="md-nav__link">
+  <a href="#documentation_5" class="md-nav__link">
     <span class="md-ellipsis">
       
         Documentation
@@ -1201,7 +1212,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#documentation_5" class="md-nav__link">
+  <a href="#documentation_6" class="md-nav__link">
     <span class="md-ellipsis">
       
         Documentation
@@ -1578,6 +1589,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#documentation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Documentation
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1607,7 +1629,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#documentation" class="md-nav__link">
+  <a href="#documentation_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Documentation
@@ -1657,7 +1679,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#documentation_1" class="md-nav__link">
+  <a href="#documentation_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Documentation
@@ -1696,7 +1718,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#documentation_2" class="md-nav__link">
+  <a href="#documentation_3" class="md-nav__link">
     <span class="md-ellipsis">
       
         Documentation
@@ -1724,7 +1746,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#documentation_3" class="md-nav__link">
+  <a href="#documentation_4" class="md-nav__link">
     <span class="md-ellipsis">
       
         Documentation
@@ -1763,7 +1785,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#documentation_4" class="md-nav__link">
+  <a href="#documentation_5" class="md-nav__link">
     <span class="md-ellipsis">
       
         Documentation
@@ -1970,7 +1992,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#documentation_5" class="md-nav__link">
+  <a href="#documentation_6" class="md-nav__link">
     <span class="md-ellipsis">
       
         Documentation
@@ -2309,6 +2331,11 @@ Plan is listed under the published version it shipped in.</p>
   zero label overlap.</li>
 <li>The <code>check-yaml</code> pre-commit hook accepts the <code>!!python/name</code> tag in
   <code>mkdocs.yml</code>. Before, it rejected the file on every run.</li>
+<li><code>horizons_overlap</code> returns <code>False</code> when either interval is empty, which is
+  the rule that purge and the leakage diagnostics already apply. Before, it
+  reported an overlap for a zero-length interval inside another interval.
+  This is a behavior change for code that calls <code>horizons_overlap</code> directly.
+  Purge, embargo and the folds do not change.</li>
 </ul>
 <h3 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h3>
 <ul>
@@ -2336,6 +2363,15 @@ Plan is listed under the published version it shipped in.</p>
   and final training indices. <code>PurgedKFold(10).split</code> on
   1,000,000 rows runs about 3 times faster. The folds are unchanged.</li>
 </ul>
+<h3 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h3>
+<ul>
+<li>The <code>purge_horizon</code> parameter of every splitter is described as extra
+  padding on top of the overlap purge that <code>evaluation_times</code> drives.
+  <code>None</code> means zero padding, and overlapping labels are still purged.</li>
+<li><code>PurgedGroupKFold</code> states that groups must not share a time range. On a
+  panel where every asset covers the same dates, purge empties every training
+  fold.</li>
+</ul>
 <h2 id="100-2026-11-16"><a href="https://github.com/eslazarev/purged-cross-validation/releases/tag/v1.0.0">1.0.0</a> - 2026-11-16<a class="headerlink" href="#100-2026-11-16" title="Permanent link">&para;</a></h2>
 <p>First stable release. <code>purgedcv</code> passed pyOpenSci peer review
 (<a href="https://github.com/pyOpenSci/software-submission/issues/348">pyOpenSci/software-submission#348</a>).
@@ -2344,7 +2380,7 @@ The public API is the same as in 0.1.12.</p>
 <ul>
 <li>Development status classifier is now "Production/Stable".</li>
 </ul>
-<h3 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h3>
+<h3 id="documentation_1">Documentation<a class="headerlink" href="#documentation_1" title="Permanent link">&para;</a></h3>
 <ul>
 <li>pyOpenSci peer-reviewed badge in the README.</li>
 </ul>
@@ -2368,7 +2404,7 @@ The public API is the same as in 0.1.12.</p>
 <li>FTSE 100 selection-regret example notebook, contributed in #29.</li>
 <li><code>.github/CODEOWNERS</code>.</li>
 </ul>
-<h3 id="documentation_1">Documentation<a class="headerlink" href="#documentation_1" title="Permanent link">&para;</a></h3>
+<h3 id="documentation_2">Documentation<a class="headerlink" href="#documentation_2" title="Permanent link">&para;</a></h3>
 <ul>
 <li>The README puts installation right after the badges.</li>
 </ul>
@@ -2379,7 +2415,7 @@ The public API is the same as in 0.1.12.</p>
   of life this month. CI tests 3.11 through 3.15, and the package metadata,
   README badge, and install docs list the same range.</li>
 </ul>
-<h3 id="documentation_2">Documentation<a class="headerlink" href="#documentation_2" title="Permanent link">&para;</a></h3>
+<h3 id="documentation_3">Documentation<a class="headerlink" href="#documentation_3" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Quickstart section 4 shows <code>reconstruct_paths</code> on a hand-written fit loop,
   <code>CombinatoriallySymmetricCV</code> with PBO, and <code>minimum_backtest_length</code>, all
@@ -2393,7 +2429,7 @@ The public API is the same as in 0.1.12.</p>
   remaining under <code>Unreleased</code>.</li>
 </ul>
 <h2 id="0110-2026-10-01"><a href="https://github.com/eslazarev/purged-cross-validation/releases/tag/v0.1.10">0.1.10</a> - 2026-10-01<a class="headerlink" href="#0110-2026-10-01" title="Permanent link">&para;</a></h2>
-<h3 id="documentation_3">Documentation<a class="headerlink" href="#documentation_3" title="Permanent link">&para;</a></h3>
+<h3 id="documentation_4">Documentation<a class="headerlink" href="#documentation_4" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Add a Docs build badge and complete notebook setup instructions, including
   cloning the repository, creating an environment, and quoting extras for zsh.</li>
@@ -2406,7 +2442,7 @@ The public API is the same as in 0.1.12.</p>
   works after installing <code>.[dev,docs]</code>.</li>
 </ul>
 <h2 id="019-2026-10-01"><a href="https://github.com/eslazarev/purged-cross-validation/releases/tag/v0.1.9">0.1.9</a> - 2026-10-01<a class="headerlink" href="#019-2026-10-01" title="Permanent link">&para;</a></h2>
-<h3 id="documentation_4">Documentation<a class="headerlink" href="#documentation_4" title="Permanent link">&para;</a></h3>
+<h3 id="documentation_5">Documentation<a class="headerlink" href="#documentation_5" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Related-software descriptions now focus on documented capabilities, with
   links to project sources. Removed unsupported quality judgments from the
@@ -2497,7 +2533,7 @@ The public API is the same as in 0.1.12.</p>
   exported <code>TimesLike</code> (times) and <code>ArrayLike1D</code> (labels) type aliases.</li>
 </ul>
 <h2 id="012-2026-06-13"><a href="https://github.com/eslazarev/purged-cross-validation/releases/tag/v0.1.2">0.1.2</a> - 2026-06-13<a class="headerlink" href="#012-2026-06-13" title="Permanent link">&para;</a></h2>
-<h3 id="documentation_5">Documentation<a class="headerlink" href="#documentation_5" title="Permanent link">&para;</a></h3>
+<h3 id="documentation_6">Documentation<a class="headerlink" href="#documentation_6" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Quickstart now shows how to pass <code>sample_weight</code> through the splitters.
   Because the splitters stay drop-in to scikit-learn and ship no scorer of

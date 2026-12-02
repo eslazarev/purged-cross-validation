@@ -1250,6 +1250,10 @@ calendar-ambiguous string.</p>
 <code>[b_start, b_end)</code> overlap.</p>
 <p>Touching intervals (<code>a_end == b_start</code>) do NOT overlap. The function
 is symmetric in its arguments.</p>
+<p>A zero-length interval (<code>start == end</code>) is empty, so it overlaps
+nothing, not even an interval that contains its instant. Purge and the
+leakage diagnostics apply the same rule. As a result,
+<code>evaluation_times == prediction_times</code> purges no rows.</p>
 
 
 <p><span class="doc-section-title">Examples:</span></p>

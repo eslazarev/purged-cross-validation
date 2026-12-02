@@ -1767,9 +1767,10 @@ purge correctly.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Symmetric padding around the test fold's label
-window; training rows whose label horizon overlaps the
-padded test horizon are dropped. <code>None</code> means no purge.</p>
+                <p>Extra padding added to each side of the test
+label window, on top of the overlap purge that
+<code>evaluation_times</code> already drives. <code>None</code> means zero
+padding. Overlapping labels are still purged.</p>
               </div>
             </td>
             <td>
@@ -2031,9 +2032,10 @@ construction so <a class="autorefs autorefs-internal" title="split" href="#purge
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Symmetric padding around the test fold's label
-window; training rows whose label horizon overlaps the
-padded test horizon are dropped. <code>None</code> means no purge.</p>
+                <p>Extra padding added to each side of the test
+label window, on top of the overlap purge that
+<code>evaluation_times</code> already drives. <code>None</code> means zero
+padding. Overlapping labels are still purged.</p>
               </div>
             </td>
             <td>
@@ -2192,9 +2194,13 @@ several short test runs and positional embargo can remove substantially
 more rows than a single fold-level buffer would.</p>
 <p>The base class's <a class="autorefs autorefs-internal" title="purgedcv.diagnostics.assert_groups_disjoint" href="../diagnostics/#purgedcv.diagnostics.assert_groups_disjoint"><code>assert_groups_disjoint</code></a> enforcement runs on
 every fold automatically because <code>groups</code> is bound at construction.</p>
-<p>Useful in clinical ML (no patient appears in both sides of a fold),
-asset CV (no symbol appears in both sides), and any setting where
-grouped observations must not leak across the train/test boundary.</p>
+<p>Useful in clinical ML (no patient appears in both sides of a fold) and
+any setting where grouped observations must not leak across the
+train/test boundary. Groups must not share a time range. On a panel
+where every asset covers the same dates, each training label overlaps
+a test label on the same date, so purge empties every training fold. For such
+asset panels, combine <code>sklearn.model_selection.GroupKFold</code> with a
+time split instead.</p>
 
 
 <p><span class="doc-section-title">Examples:</span></p>
@@ -2324,10 +2330,10 @@ order returned by <code>pd.Series.unique()</code>.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Symmetric padding around the test fold's
-label window; cross-group training rows whose label
-horizon overlaps the padded test horizon are dropped.
-<code>None</code> means no purge.</p>
+                <p>Extra padding added to each side of the test
+label window, on top of the overlap purge that
+<code>evaluation_times</code> already drives. <code>None</code> means zero
+padding. Overlapping labels are still purged.</p>
               </div>
             </td>
             <td>
@@ -2600,10 +2606,10 @@ set in each fold. Must be in <code>[1, n_splits - 1]</code>.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Symmetric padding around the test fold's
-label window; training rows whose label horizon overlaps
-the padded test horizon are dropped. <code>None</code> means no
-purge.</p>
+                <p>Extra padding added to each side of the test
+label window, on top of the overlap purge that
+<code>evaluation_times</code> already drives. <code>None</code> means zero
+padding. Overlapping labels are still purged.</p>
               </div>
             </td>
             <td>
