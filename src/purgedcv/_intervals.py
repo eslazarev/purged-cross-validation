@@ -43,7 +43,11 @@ def overlaps_any_half_open_interval(
     interval_starts: NDArrayAny,
     interval_ends: NDArrayAny,
 ) -> NDArrayAny:
-    """Return mask for rows whose half-open interval overlaps any test interval."""
+    """Return mask for rows whose half-open interval overlaps any test interval.
+
+    An empty interval (``start == end``) on either side overlaps nothing.
+    ``horizons_overlap`` applies the same rule.
+    """
     starts_arr = np.asarray(starts)
     ends_arr = np.asarray(ends)
     out = np.zeros(len(starts_arr), dtype=bool)

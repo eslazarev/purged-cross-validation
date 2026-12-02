@@ -235,3 +235,69 @@ class TestPurgePlusEmbargoComposition:
             ).tolist()
         )
         assert purge_then_embargo == embargo_then_purge
+
+
+def _oracle_purge(
+    train_idx: NDArrayAny, test_idx: NDArrayAny, pred: pd.Series, evalu: pd.Series, padding: int
+) -> set[int]:
+    """Brute force over pairs, with no library helper: keep train row ``i``
+    iff ``[p_i, e_i)`` meets no padded test label ``[p_j - d, e_j + d)``.
+    An empty interval on either side meets nothing."""
+    pad = pd.Timedelta(days=padding)
+    kept = set()
+    for i in train_idx.tolist():
+        overlaps = pred[i] < evalu[i] and any(
+            pred[j] - pad < evalu[j] + pad and pred[i] < evalu[j] + pad and pred[j] - pad < evalu[i]
+            for j in test_idx.tolist()
+        )
+        if not overlaps:
+            kept.add(i)
+    return kept
+
+
+def _oracle_embargo(
+    train_idx: NDArrayAny, test_idx: NDArrayAny, pred: pd.Series, evalu: pd.Series, days: int
+) -> set[int]:
+    """Brute force: drop train row ``i`` iff ``e_j <= p_i <= e_j + embargo``
+    for some test row ``j``."""
+    embargo = pd.Timedelta(days=days)
+    return {
+        i
+        for i in train_idx.tolist()
+        if not any(evalu[j] <= pred[i] <= evalu[j] + embargo for j in test_idx.tolist())
+    }
+
+
+class TestAgainstBruteForceOracle:
+    """Check purge and embargo against pairwise oracles that share no code
+    with the library, so a bug in the interval helpers cannot hide on both
+    sides of the comparison."""
+
+    @settings(max_examples=200, deadline=None)
+    @given(dataset_and_split(), st.integers(min_value=0, max_value=5))
+    def test_purge_matches_pairwise_oracle(
+        self,
+        case: tuple[pd.Series, pd.Series, NDArrayAny, NDArrayAny],
+        padding: int,
+    ) -> None:
+        pred, evalu, train_idx, test_idx = case
+        kept = purge(train_idx, test_idx, pred, evalu, purge_horizon=pd.Timedelta(days=padding))
+        assert set(kept.tolist()) == _oracle_purge(train_idx, test_idx, pred, evalu, padding)
+
+    @settings(max_examples=200, deadline=None)
+    @given(dataset_and_split(), st.integers(min_value=0, max_value=10))
+    def test_embargo_matches_pairwise_oracle(
+        self,
+        case: tuple[pd.Series, pd.Series, NDArrayAny, NDArrayAny],
+        embargo_days: int,
+    ) -> None:
+        pred, evalu, train_idx, test_idx = case
+        kept = apply_embargo(
+            train_idx, test_idx, pred, evalu, embargo=pd.Timedelta(days=embargo_days)
+        )
+        if embargo_days == 0:
+            # Zero embargo is documented as the identity.
+            assert set(kept.tolist()) == set(train_idx.tolist())
+        else:
+            expected = _oracle_embargo(train_idx, test_idx, pred, evalu, embargo_days)
+            assert set(kept.tolist()) == expected

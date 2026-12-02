@@ -72,9 +72,10 @@ class PurgedKFold(BaseTemporalSplitter):
             prediction_times: Per-sample prediction times. Bound at
                 construction so [`split`][purgedcv.BaseTemporalSplitter.split] matches the sklearn signature.
             evaluation_times: Per-sample evaluation times.
-            purge_horizon: Symmetric padding around the test fold's label
-                window; training rows whose label horizon overlaps the
-                padded test horizon are dropped. ``None`` means no purge.
+            purge_horizon: Extra padding added to each side of the test
+                label window, on top of the overlap purge that
+                ``evaluation_times`` already drives. ``None`` means zero
+                padding. Overlapping labels are still purged.
             embargo: Post-test embargo duration; training rows whose
                 prediction time falls in any closed window
                 ``[test_evaluation_time, test_evaluation_time + embargo]``
@@ -137,9 +138,13 @@ class PurgedGroupKFold(BaseTemporalSplitter):
     The base class's [`assert_groups_disjoint`][purgedcv.diagnostics.assert_groups_disjoint] enforcement runs on
     every fold automatically because ``groups`` is bound at construction.
 
-    Useful in clinical ML (no patient appears in both sides of a fold),
-    asset CV (no symbol appears in both sides), and any setting where
-    grouped observations must not leak across the train/test boundary.
+    Useful in clinical ML (no patient appears in both sides of a fold) and
+    any setting where grouped observations must not leak across the
+    train/test boundary. Groups must not share a time range. On a panel
+    where every asset covers the same dates, each training label overlaps
+    a test label on the same date, so purge empties every training fold. For such
+    asset panels, combine ``sklearn.model_selection.GroupKFold`` with a
+    time split instead.
 
     Examples:
         >>> import numpy as np
@@ -180,10 +185,10 @@ class PurgedGroupKFold(BaseTemporalSplitter):
                 length as ``prediction_times``. Unique groups are
                 partitioned into ``n_splits`` contiguous blocks in the
                 order returned by ``pd.Series.unique()``.
-            purge_horizon: Symmetric padding around the test fold's
-                label window; cross-group training rows whose label
-                horizon overlaps the padded test horizon are dropped.
-                ``None`` means no purge.
+            purge_horizon: Extra padding added to each side of the test
+                label window, on top of the overlap purge that
+                ``evaluation_times`` already drives. ``None`` means zero
+                padding. Overlapping labels are still purged.
             embargo: Post-test embargo duration. ``None`` means no
                 embargo.
             embargo_observations: Number of row positions to embargo after
