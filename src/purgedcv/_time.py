@@ -34,24 +34,8 @@ def _temporal_kind(arr: NDArrayAny) -> str | None:
     return None
 
 
-def _coerce_1d(x: TimesLike, *, name: str) -> NDArrayAny:
-    """Coerce any accepted time-like input to a 1-D numpy array.
-
-    Handles pandas ``Series`` / ``Index`` (including tz-aware), numpy
-    ``datetime64`` / ``timedelta64`` arrays, polars ``Series`` (duck-typed
-    via ``.to_numpy()``, never imported), and Python sequences of
-    ``datetime`` / ``Timestamp`` / ``datetime64`` / ``timedelta``.
-
-    tz-aware pandas input is converted to UTC and made tz-naive
-    ``datetime64``. Sequences that land as ``object`` dtype (or as numpy's
-    fixed-width string dtype, which is what a plain Python list of strings
-    becomes under ``np.asarray``) are routed through pandas so lists of
-    datetime/Timedelta objects resolve to ``datetime64`` / ``timedelta64``.
-    Inputs that stay ``object`` after that (for example a list of strings)
-    are returned as-is; ``validate_times`` then rejects them with a clear
-    dtype message. A 0-D (scalar) or 2-D input raises ``ValueError``. ``name``
-    labels the offending input in that error message.
-    """
+def _coerce_1d_with_tz(x: TimesLike, *, name: str) -> tuple[NDArrayAny, bool]:
+    """Coerce a time-like input to a 1-D numpy array and report whether it was tz-aware."""
     dtype = getattr(x, "dtype", None)
     if isinstance(dtype, pd.DatetimeTZDtype):
         # x is a pandas Series/Index here (only those expose a real .dtype
@@ -61,7 +45,10 @@ def _coerce_1d(x: TimesLike, *, name: str) -> NDArrayAny:
         x_pandas: Any = x
         idx = pd.DatetimeIndex(x_pandas)  # accepts both Series and Index
         out: NDArrayAny = idx.tz_convert("UTC").tz_localize(None).to_numpy()
-        return out
+        return out, True
+    # Polars tz-aware Datetime Series expose ``dtype.time_zone``; duck-type
+    # without importing polars so optional dependencies stay optional.
+    is_tz_aware = getattr(dtype, "time_zone", None) is not None
     if isinstance(x, np.ndarray):
         arr: NDArrayAny = x
     elif isinstance(x, SupportsToNumpy):  # pandas Series/Index, polars Series
@@ -79,7 +66,34 @@ def _coerce_1d(x: TimesLike, *, name: str) -> NDArrayAny:
             f"DataFrame (select a single column first)."
         )
     if arr.dtype == object or arr.dtype.kind in "US":
-        arr = pd.Series(arr).to_numpy()
+        series = pd.Series(arr)
+        if isinstance(series.dtype, pd.DatetimeTZDtype):
+            idx = pd.DatetimeIndex(series)
+            tz_out: NDArrayAny = idx.tz_convert("UTC").tz_localize(None).to_numpy()
+            return tz_out, True
+        arr = series.to_numpy()
+    return arr, is_tz_aware
+
+
+def _coerce_1d(x: TimesLike, *, name: str) -> NDArrayAny:
+    """Coerce any accepted time-like input to a 1-D numpy array.
+
+    Handles pandas ``Series`` / ``Index`` (including tz-aware), numpy
+    ``datetime64`` / ``timedelta64`` arrays, polars ``Series`` (duck-typed
+    via ``.to_numpy()``, never imported), and Python sequences of
+    ``datetime`` / ``Timestamp`` / ``datetime64`` / ``timedelta``.
+
+    tz-aware inputs are converted to UTC and made tz-naive ``datetime64``.
+    Sequences that land as ``object`` dtype (or as numpy's fixed-width string
+    dtype, which is what a plain Python list of strings becomes under
+    ``np.asarray``) are routed through pandas so lists of datetime/Timedelta
+    objects resolve to ``datetime64`` / ``timedelta64``. Inputs that stay
+    ``object`` after that (for example a list of strings) are returned as-is;
+    ``validate_times`` then rejects them with a clear dtype message. A 0-D
+    (scalar) or 2-D input raises ``ValueError``. ``name`` labels the
+    offending input in that error message.
+    """
+    arr, _ = _coerce_1d_with_tz(x, name=name)
     return arr
 
 
@@ -188,29 +202,15 @@ def horizons_overlap(
     return not (a_end <= b_start or b_end <= a_start)
 
 
-def validate_times(
+def _coerce_and_validate_times(
     prediction_times: TimesLike,
     evaluation_times: TimesLike,
     *,
     require_monotonic: bool = True,
-) -> None:
-    """Validate that ``prediction_times`` and ``evaluation_times`` are well-formed.
-
-    Raises:
-        ValueError: on length mismatch, non-temporal dtype, NaT values,
-            ``evaluation_times < prediction_times`` at any row, or (when
-            ``require_monotonic``) non-monotonic prediction times. The
-            error message names the offending row index when applicable.
-
-    Examples:
-        >>> import pandas as pd
-        >>> from purgedcv import validate_times
-        >>> pred = pd.Series(pd.date_range("2024-01-01", periods=5, freq="D"))
-        >>> evalu = pred + pd.Timedelta(days=1)
-        >>> validate_times(pred, evalu)
-    """
-    pred = _coerce_1d(prediction_times, name="prediction_times")
-    evalu = _coerce_1d(evaluation_times, name="evaluation_times")
+) -> tuple[NDArrayAny, NDArrayAny]:
+    """Coerce and validate ``prediction_times`` and ``evaluation_times`` together."""
+    pred, pred_tz = _coerce_1d_with_tz(prediction_times, name="prediction_times")
+    evalu, evalu_tz = _coerce_1d_with_tz(evaluation_times, name="evaluation_times")
     if len(pred) != len(evalu):
         raise ValueError(
             f"length mismatch: prediction_times has {len(pred)} rows, "
@@ -226,6 +226,11 @@ def validate_times(
         raise ValueError(
             "prediction_times and evaluation_times must use the same temporal dtype family."
         )
+    if pred_tz != evalu_tz:
+        raise ValueError(
+            "prediction_times and evaluation_times must both be timezone-aware "
+            "or both be timezone-naive."
+        )
     if np.isnat(pred).any():
         raise ValueError("prediction_times contains NaT values.")
     if np.isnat(evalu).any():
@@ -239,3 +244,33 @@ def validate_times(
         )
     if require_monotonic and not bool(np.all(pred[1:] >= pred[:-1])):
         raise ValueError("prediction_times must be monotonic non-decreasing.")
+    return pred, evalu
+
+
+def validate_times(
+    prediction_times: TimesLike,
+    evaluation_times: TimesLike,
+    *,
+    require_monotonic: bool = True,
+) -> None:
+    """Validate that ``prediction_times`` and ``evaluation_times`` are well-formed.
+
+    Raises:
+        ValueError: on length mismatch, non-temporal dtype, mixed timezone
+            awareness, NaT values, ``evaluation_times < prediction_times`` at
+            any row, or (when ``require_monotonic``) non-monotonic prediction
+            times. The error message names the offending row index when
+            applicable.
+
+    Examples:
+        >>> import pandas as pd
+        >>> from purgedcv import validate_times
+        >>> pred = pd.Series(pd.date_range("2024-01-01", periods=5, freq="D"))
+        >>> evalu = pred + pd.Timedelta(days=1)
+        >>> validate_times(pred, evalu)
+    """
+    _coerce_and_validate_times(
+        prediction_times,
+        evaluation_times,
+        require_monotonic=require_monotonic,
+    )

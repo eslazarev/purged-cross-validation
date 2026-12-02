@@ -12,7 +12,7 @@ import pandas as pd
 
 from purgedcv._embargo import _embargo_indices, _validate_embargo_modes
 from purgedcv._purge import _purge_indices
-from purgedcv._time import HorizonLike, _coerce_1d, parse_horizon, validate_times
+from purgedcv._time import HorizonLike, _coerce_1d, _coerce_and_validate_times, parse_horizon
 from purgedcv._validation import _validate_positional_indices
 
 from ._typing import ArrayLike1D, NDArrayAny, TimesLike
@@ -102,9 +102,9 @@ class BaseTemporalSplitter(ABC):
                 how test folds are formed. The ``groups`` argument passed later
                 to ``split()`` is ignored.
         """
-        pred = _coerce_1d(prediction_times, name="prediction_times")
-        evalu = _coerce_1d(evaluation_times, name="evaluation_times")
-        validate_times(pred, evalu, require_monotonic=True)
+        pred, evalu = _coerce_and_validate_times(
+            prediction_times, evaluation_times, require_monotonic=True
+        )
         self._prediction_times = pred
         self._evaluation_times = evalu
         self.purge_horizon = (
@@ -323,9 +323,9 @@ class BaseTemporalSplitter(ABC):
             >>> [len(train) for train, _ in cv.split(features)]
             [8, 8, 8]
         """
-        pred = _coerce_1d(prediction_times, name="prediction_times")
-        evalu = _coerce_1d(evaluation_times, name="evaluation_times")
-        validate_times(pred, evalu, require_monotonic=True)
+        pred, evalu = _coerce_and_validate_times(
+            prediction_times, evaluation_times, require_monotonic=True
+        )
         if len(pred) != len(self._prediction_times):
             raise ValueError(
                 f"with_times got prediction_times of length {len(pred)}; "

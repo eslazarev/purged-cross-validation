@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 import numpy as np
 import pandas as pd
@@ -213,6 +213,66 @@ class TestValidateTimes:
         with pytest.raises(ValueError, match="monotonic"):
             validate_times(pred, evalu, require_monotonic=True)
 
+    def test_rejects_mixed_tz_aware_and_tz_naive_pandas(self) -> None:
+        pred = pd.date_range("2024-01-01", periods=5, freq="D", tz="America/New_York")
+        evalu = pd.date_range("2024-01-02", periods=5, freq="D")
+        with pytest.raises(ValueError, match="timezone"):
+            validate_times(pred, evalu)
+        with pytest.raises(ValueError, match="timezone"):
+            validate_times(evalu, pred)
+
+    def test_accepts_both_tz_aware_in_different_zones(self) -> None:
+        pred = pd.date_range("2024-01-01", periods=5, freq="D", tz="America/New_York")
+        evalu = (pred + pd.Timedelta(hours=12)).tz_convert("UTC")
+        validate_times(pred, evalu)
+
+    def test_rejects_mixed_tz_aware_and_tz_naive_polars(self) -> None:
+        from datetime import datetime
+
+        pl = pytest.importorskip("polars")
+        pred = pl.datetime_range(
+            datetime(2024, 1, 1),
+            datetime(2024, 1, 5),
+            "1d",
+            time_zone="America/New_York",
+            eager=True,
+        )
+        evalu = pl.datetime_range(datetime(2024, 1, 2), datetime(2024, 1, 6), "1d", eager=True)
+        with pytest.raises(ValueError, match="timezone"):
+            validate_times(pred, evalu)
+
+    def test_splitters_and_primitives_reject_mixed_tz(self) -> None:
+        from purgedcv import (
+            PurgedKFold,
+            apply_embargo,
+            probability_of_backtest_overfitting,
+            purge,
+        )
+        from purgedcv.diagnostics import (
+            assert_embargo_respected,
+            assert_no_temporal_leakage,
+            compute_overlap_fraction,
+        )
+
+        pred = pd.date_range("2024-01-01", periods=10, freq="D", tz="America/New_York")
+        evalu = pd.date_range("2024-01-02 02:00", periods=10, freq="D")
+        with pytest.raises(ValueError, match="timezone"):
+            PurgedKFold(2, prediction_times=pred, evaluation_times=evalu)
+        with pytest.raises(ValueError, match="timezone"):
+            purge(np.arange(5), np.arange(5, 10), pred, evalu)
+        with pytest.raises(ValueError, match="timezone"):
+            apply_embargo(np.arange(5), np.arange(5, 10), pred, evalu, embargo="1D")
+        with pytest.raises(ValueError, match="timezone"):
+            assert_no_temporal_leakage(np.arange(5), np.arange(5, 10), pred, evalu)
+        with pytest.raises(ValueError, match="timezone"):
+            assert_embargo_respected(np.arange(5), np.arange(5, 10), pred, evalu, embargo="1D")
+        with pytest.raises(ValueError, match="timezone"):
+            compute_overlap_fraction(np.arange(5), np.arange(5, 10), pred, evalu)
+        with pytest.raises(ValueError, match="timezone"):
+            probability_of_backtest_overfitting(
+                np.ones((2, 10)), n_splits=2, prediction_times=pred, evaluation_times=evalu
+            )
+
 
 class TestCoerce1d:
     def test_numpy_datetime64_passthrough(self) -> None:
@@ -267,6 +327,19 @@ class TestCoerce1d:
         assert np.issubdtype(out.dtype, np.datetime64)
         # 2024-01-01 00:00 US/Eastern == 2024-01-01 05:00 UTC
         assert out[0] == np.datetime64("2024-01-01T05:00:00")
+
+    def test_list_of_tz_aware_datetimes_normalized_to_utc_naive(self) -> None:
+        from datetime import datetime
+
+        from purgedcv._time import _coerce_1d
+
+        items = [
+            datetime(2024, 1, 1, tzinfo=UTC),
+            datetime(2024, 1, 2, tzinfo=UTC),
+        ]
+        out = _coerce_1d(items, name="t")
+        assert np.issubdtype(out.dtype, np.datetime64)
+        assert out[0] == np.datetime64("2024-01-01T00:00:00")
 
     def test_object_list_of_strings_stays_object(self) -> None:
         from purgedcv._time import _coerce_1d
