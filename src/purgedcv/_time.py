@@ -34,10 +34,8 @@ def _temporal_kind(arr: NDArrayAny) -> str | None:
     return None
 
 
-def _coerce_1d_with_tz(
-    x: TimesLike, *, name: str, normalize_mixed_offsets: bool = True
-) -> tuple[NDArrayAny, bool]:
-    """Coerce a time-like input to a 1-D numpy array and report whether it was tz-aware."""
+def _to_numpy_with_tz(x: TimesLike) -> tuple[NDArrayAny, bool]:
+    """Preserve container timezone metadata before converting to NumPy."""
     dtype = getattr(x, "dtype", None)
     if isinstance(dtype, pd.DatetimeTZDtype):
         # x is a pandas Series/Index here (only those expose a real .dtype
@@ -68,7 +66,14 @@ def _coerce_1d_with_tz(
         arr = x.to_numpy()
     else:
         arr = np.asarray(x)
-    arr = np.asarray(arr)
+    return np.asarray(arr), is_tz_aware
+
+
+def _coerce_1d_with_tz(
+    x: TimesLike, *, name: str, normalize_mixed_offsets: bool = True
+) -> tuple[NDArrayAny, bool]:
+    """Coerce a time-like input to a 1-D numpy array and report whether it was tz-aware."""
+    arr, is_tz_aware = _to_numpy_with_tz(x)
     # Check dimensionality before the object/string coercion below: a 0-D
     # scalar routed through ``pd.Series(...).to_numpy()`` would be reshaped to a
     # length-1 1-D array and slip past this guard.
