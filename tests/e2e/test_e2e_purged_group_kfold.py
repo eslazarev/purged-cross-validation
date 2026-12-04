@@ -5,13 +5,27 @@ from __future__ import annotations
 import subprocess
 import sys
 import textwrap
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from purgedcv import PurgedGroupKFold
-from purgedcv.exceptions import GroupLeakageError  # noqa: F401
+from purgedcv.diagnostics import assert_groups_disjoint
+from purgedcv.exceptions import GroupLeakageError
+
+
+@pytest.mark.e2e
+def test_group_labels_keep_python_datetime_equality() -> None:
+    first = datetime(2024, 11, 3, 1, 30, tzinfo=ZoneInfo("America/New_York"))
+    groups = [first, first.replace(fold=1), datetime(2024, 11, 4, tzinfo=UTC)]
+    times = pd.date_range("2024-01-01", periods=3)
+    with pytest.raises(GroupLeakageError):
+        assert_groups_disjoint(np.array([0]), np.array([1]), groups)
+    with pytest.raises(ValueError, match=r"number of unique groups \(2\)"):
+        PurgedGroupKFold(3, prediction_times=times, evaluation_times=times, groups=groups)
 
 
 @pytest.mark.e2e
