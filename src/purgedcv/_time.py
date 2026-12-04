@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import numpy as np
@@ -34,8 +34,8 @@ def _temporal_kind(arr: NDArrayAny) -> str | None:
     return None
 
 
-def _coerce_1d_with_tz(x: TimesLike, *, name: str) -> tuple[NDArrayAny, bool]:
-    """Coerce a time-like input to a 1-D numpy array and report whether it was tz-aware."""
+def _to_numpy_with_tz(x: TimesLike) -> tuple[NDArrayAny, bool]:
+    """Preserve container timezone metadata before converting to NumPy."""
     dtype = getattr(x, "dtype", None)
     if isinstance(dtype, pd.DatetimeTZDtype):
         # x is a pandas Series/Index here (only those expose a real .dtype
@@ -49,13 +49,31 @@ def _coerce_1d_with_tz(x: TimesLike, *, name: str) -> tuple[NDArrayAny, bool]:
     # Polars tz-aware Datetime Series expose ``dtype.time_zone``; duck-type
     # without importing polars so optional dependencies stay optional.
     is_tz_aware = getattr(dtype, "time_zone", None) is not None
+    arrow_type = getattr(x, "type", None)
+    value_type = getattr(arrow_type, "value_type", None)
+    if hasattr(arrow_type, "index_type") and hasattr(value_type, "tz") and hasattr(x, "cast"):
+        # Decode timestamp dictionaries before NumPy conversion to preserve null indices.
+        x = x.cast(value_type)
+        arrow_type = value_type
     if isinstance(x, np.ndarray):
         arr: NDArrayAny = x
+    elif arrow_type is not None and hasattr(arrow_type, "tz") and hasattr(x, "__array__"):
+        # Arrow timestamps store UTC instants and keep the zone on the type.
+        # The array protocol also converts nulls to NaT when a copy is needed.
+        is_tz_aware = arrow_type.tz is not None
+        arr = np.asarray(x)
     elif isinstance(x, SupportsToNumpy):  # pandas Series/Index, polars Series
         arr = x.to_numpy()
     else:
         arr = np.asarray(x)
-    arr = np.asarray(arr)
+    return np.asarray(arr), is_tz_aware
+
+
+def _coerce_1d_with_tz(
+    x: TimesLike, *, name: str, normalize_mixed_offsets: bool = True
+) -> tuple[NDArrayAny, bool]:
+    """Coerce a time-like input to a 1-D numpy array and report whether it was tz-aware."""
+    arr, is_tz_aware = _to_numpy_with_tz(x)
     # Check dimensionality before the object/string coercion below: a 0-D
     # scalar routed through ``pd.Series(...).to_numpy()`` would be reshaped to a
     # length-1 1-D array and slip past this guard.
@@ -66,7 +84,15 @@ def _coerce_1d_with_tz(x: TimesLike, *, name: str) -> tuple[NDArrayAny, bool]:
             f"DataFrame (select a single column first)."
         )
     if arr.dtype == object or arr.dtype.kind in "US":
-        series = pd.Series(arr)
+        series: pd.Series[Any] = pd.Series(arr)
+        if normalize_mixed_offsets and series.dtype == object:
+            # Pandas keeps datetimes with different UTC offsets as objects.
+            present = series.dropna()
+            if not present.empty and all(
+                isinstance(value, datetime) and value.utcoffset() is not None for value in present
+            ):
+                # Python datetime equality ignores fold for a shared tzinfo.
+                series = pd.to_datetime(series, utc=True, cache=False)
         if isinstance(series.dtype, pd.DatetimeTZDtype):
             idx = pd.DatetimeIndex(series)
             tz_out: NDArrayAny = idx.tz_convert("UTC").tz_localize(None).to_numpy()
@@ -83,7 +109,8 @@ def _coerce_1d(x: TimesLike, *, name: str) -> NDArrayAny:
     via ``.to_numpy()``, never imported), and Python sequences of
     ``datetime`` / ``Timestamp`` / ``datetime64`` / ``timedelta``.
 
-    tz-aware inputs are converted to UTC and made tz-naive ``datetime64``.
+    A single timezone dtype is converted to UTC and made tz-naive ``datetime64``.
+    Object arrays of group labels with mixed offsets retain Python equality.
     Sequences that land as ``object`` dtype (or as numpy's fixed-width string
     dtype, which is what a plain Python list of strings becomes under
     ``np.asarray``) are routed through pandas so lists of datetime/Timedelta
@@ -93,7 +120,7 @@ def _coerce_1d(x: TimesLike, *, name: str) -> NDArrayAny:
     (scalar) or 2-D input raises ``ValueError``. ``name`` labels the
     offending input in that error message.
     """
-    arr, _ = _coerce_1d_with_tz(x, name=name)
+    arr, _ = _coerce_1d_with_tz(x, name=name, normalize_mixed_offsets=False)
     return arr
 
 

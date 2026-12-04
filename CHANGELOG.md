@@ -11,8 +11,12 @@ Plan is listed under the published version it shipped in.
 
 ### Fixed
 
+- Mixing timezone-aware PyArrow timestamps with timezone-naive times now
+  raises `ValueError` for regular, chunked, and dictionary-encoded arrays. Previously,
+  `purge` could keep a training row that overlapped a test row.
 - Python sequences of timezone-aware `datetime`/`Timestamp` objects are now
-  normalized to UTC alongside pandas and polars inputs.
+  normalized to UTC alongside pandas and polars inputs, even when offsets
+  differ across a daylight saving transition.
 - `tools/competitor_benchmark.py` no longer sets `purge_horizon` on top of
   `evaluation_times` for the three purgedcv splitters, which purged twice the
   label horizon. The purgedcv rows now keep more training rows, still with

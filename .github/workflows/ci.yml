@@ -111,6 +111,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev,docs,optuna]"
 
+      - name: Install PyArrow for timestamp integration tests
+        if: matrix.python-version == '3.12'
+        run: python -m pip install pyarrow
+
       - name: Ruff lint
         run: ruff check .
 
