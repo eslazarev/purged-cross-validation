@@ -2323,8 +2323,12 @@ Plan is listed under the published version it shipped in.</p>
 <h2 id="unreleased"><a href="https://github.com/eslazarev/purged-cross-validation/compare/v1.0.0...HEAD">Unreleased</a><a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li>Mixing timezone-aware PyArrow timestamps with timezone-naive times now
+  raises <code>ValueError</code> for regular, chunked, and dictionary-encoded arrays. Previously,
+  <code>purge</code> could keep a training row that overlapped a test row.</li>
 <li>Python sequences of timezone-aware <code>datetime</code>/<code>Timestamp</code> objects are now
-  normalized to UTC alongside pandas and polars inputs.</li>
+  normalized to UTC alongside pandas and polars inputs, even when offsets
+  differ across a daylight saving transition.</li>
 <li><code>tools/competitor_benchmark.py</code> no longer sets <code>purge_horizon</code> on top of
   <code>evaluation_times</code> for the three purgedcv splitters, which purged twice the
   label horizon. The purgedcv rows now keep more training rows, still with
