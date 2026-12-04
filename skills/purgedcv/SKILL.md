@@ -7,9 +7,10 @@ license: MIT
 # purgedcv
 
 `pip install purgedcv` (or `conda install -c conda-forge purgedcv`). Python 3.11+.
-Depends only on numpy, pandas, scipy and scikit-learn. All splitters follow the
-scikit-learn splitter protocol, so they go straight into `cross_val_score`,
-`GridSearchCV`, `cross_validate` and `Pipeline`.
+Depends only on NumPy, pandas, SciPy and scikit-learn. Pass the splitter
+through `cv=` to `cross_val_score`, `GridSearchCV` or `cross_validate`.
+For a model with preprocessing, pass the whole scikit-learn `Pipeline` as the
+estimator. Each fold fits its own preprocessing steps.
 
 ## When to use it
 
@@ -92,6 +93,9 @@ report = audit_splitter(cv, X)  # per-fold rows removed, overlap, empty folds
 
 ## Panel data
 
+`WalkForwardSplit.test_size` counts rows. For chronological folds on a panel
+with uneven date counts, split unique dates, map them to rows and purge overlaps.
+
 Build labels per entity, sort the panel by date, and group by the date so each
 test fold holds whole dates:
 
@@ -122,10 +126,9 @@ spans all dates and purge leaves zero training rows. No error is raised;
 The best of many trials is inflated even under honest CV. PBO and DSR answer
 different questions, so report the one that matches the claim:
 
-- PBO: does the in-sample ranking carry over out of sample? About 0.5 means
-  picking the winner was no better than picking any candidate. It does not test
-  whether the candidates have an edge; a set where all share the same real edge
-  also gives about 0.5.
+- PBO measures how often the in-sample winner ranks below the out-of-sample
+  median. A value near 0.5 means this happens about half the time. Identical
+  return series tie the median in every fold and give PBO zero.
 - DSR: is the winner's Sharpe ratio above zero after correcting for the number
   of trials?
 - MinBTL: how many years of history a given Sharpe needs after `n_trials`.
@@ -162,8 +165,8 @@ years_needed = minimum_backtest_length(n_trials=50, target_sharpe=1.0)
   score. It is fine as an explicitly labelled naive baseline.
 - Put scalers, imputers, encoders and feature selection in a `Pipeline` so they
   are refitted inside each fold.
-- Build the splitter after filtering rows; use `cv.with_times(pred, evalu)` to
-  reuse settings with new times. A length mismatch raises `ValueError`.
+- Build a new splitter after filtering rows. Use `cv.with_times(pred, evalu)`
+  to reuse settings when the number of rows stays the same.
 - For a final holdout, drop training rows whose `evaluation_times` reach the
   holdout start.
 - Call `audit_splitter(cv, X)` before a long search.

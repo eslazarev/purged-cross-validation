@@ -25,6 +25,23 @@ def _validate_integer(name: str, value: object, *, minimum: int) -> int:
     return value_int
 
 
+def _contiguous_blocks(n_items: int, n_blocks: int) -> list[NDArrayAny]:
+    """Partition ``range(n_items)`` into ``n_blocks`` contiguous position blocks.
+
+    The first ``n_items % n_blocks`` blocks get one extra item, so block
+    sizes differ by at most one. PurgedKFold, CombinatorialPurgedCV,
+    ``reconstruct_paths`` and the PBO estimator use this one layout.
+    """
+    block_size, remainder = divmod(n_items, n_blocks)
+    cursor = 0
+    blocks: list[NDArrayAny] = []
+    for k in range(n_blocks):
+        size = block_size + (1 if k < remainder else 0)
+        blocks.append(np.arange(cursor, cursor + size, dtype=np.int64))
+        cursor += size
+    return blocks
+
+
 def _validate_bars_per_year(bars_per_year: object) -> None:
     """Require ``bars_per_year`` to be a positive finite scalar number, or ``None``.
 
@@ -44,8 +61,7 @@ def _validate_bars_per_year(bars_per_year: object) -> None:
         bars_per_year, (int, float, np.integer, np.floating)
     ):
         raise ValueError(
-            "bars_per_year must be a positive finite number, got "
-            f"{type(bars_per_year).__name__}."
+            f"bars_per_year must be a positive finite number, got {type(bars_per_year).__name__}."
         )
     if not np.isfinite(bars_per_year) or bars_per_year <= 0:
         raise ValueError(f"bars_per_year must be a positive finite number, got {bars_per_year}.")
@@ -86,6 +102,9 @@ def _validate_positional_indices(
             f"{name} contains out-of-bounds index {arr[first]} at position {first}; "
             f"n_samples={n_samples}."
         )
-    if len(np.unique(arr)) != len(arr):
+    # Bounds are checked above, so a linear-time count finds duplicates
+    # without the sort that np.unique needs. The cast is safe after the
+    # bounds check, and numpy 1.x bincount rejects uint64 without it.
+    if int(np.bincount(arr.astype(np.intp, copy=False), minlength=n_samples).max()) > 1:
         raise ValueError(f"{name} must not contain duplicate indices.")
     return arr

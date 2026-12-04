@@ -114,6 +114,16 @@ class TestPurgeBasic:
         with pytest.raises((TypeError, ValueError)):
             purge(train_idx, np.array([5]), pred, evalu)
 
+    @pytest.mark.parametrize("dtype", [np.uint8, np.uint32, np.uint64])
+    def test_accepts_unsigned_index_arrays(self, dtype: type) -> None:
+        """numpy 1.x ``bincount`` rejects uint64, so the duplicate check casts first."""
+        pred, evalu = _make_horizon_dataset(horizon_days=1)
+        train_idx: NDArrayAny = np.array([0, 1, 2, 18], dtype=dtype)
+        result = purge(train_idx, np.arange(10, 14, dtype=dtype), pred, evalu)
+        np.testing.assert_array_equal(result, [0, 1, 2, 18])
+        with pytest.raises(ValueError, match="duplicate"):
+            purge(np.array([1, 1], dtype=dtype), np.array([5], dtype=dtype), pred, evalu)
+
     def test_rejects_malformed_times_on_direct_call(self) -> None:
         pred = pd.Series([1, 2, 3])
         evalu = pd.Series([2, 3, 4])
@@ -249,3 +259,75 @@ def test_purge_numpy_matches_pandas() -> None:
     out_pd = purge(train_idx, test_idx, pred_pd, evalu_pd)
     out_np = purge(train_idx, test_idx, pred_pd.to_numpy(), evalu_pd.to_numpy())
     np.testing.assert_array_equal(out_pd, out_np)
+
+
+class TestZeroLengthLabels:
+    """A zero-length label ``[t, t)`` is empty, so it overlaps nothing.
+
+    Daily rows. Test rows 4 and 5 have ``evaluation == prediction``. Training
+    row 3 has the label ``[day 3, day 6)``. Purge, the leakage assertion, the
+    overlap fraction and ``horizons_overlap`` must all apply the same rule.
+    Before, ``horizons_overlap`` reported an overlap that purge ignored.
+    """
+
+    @staticmethod
+    def _times(unit: str = "ns") -> tuple[NDArrayAny, NDArrayAny]:
+        pred = np.arange(10).astype("timedelta64[D]") + np.datetime64("2024-01-01")
+        evalu = pred + np.timedelta64(1, "D")
+        evalu[3] = pred[6]
+        evalu[4] = pred[4]
+        evalu[5] = pred[5]
+        return pred.astype(f"datetime64[{unit}]"), evalu.astype(f"datetime64[{unit}]")
+
+    @pytest.mark.parametrize("unit", ["ns", "s"])
+    def test_every_overlap_check_agrees(self, unit: str) -> None:
+        from purgedcv import horizons_overlap
+        from purgedcv.diagnostics import assert_no_temporal_leakage, compute_overlap_fraction
+
+        pred, evalu = self._times(unit)
+        train_idx = np.arange(0, 4)
+        test_idx = np.array([4, 5])
+
+        np.testing.assert_array_equal(purge(train_idx, test_idx, pred, evalu), train_idx)
+        assert_no_temporal_leakage(train_idx, test_idx, pred, evalu)
+        assert compute_overlap_fraction(train_idx, test_idx, pred, evalu) == 0.0
+        for test_row in test_idx:
+            assert not horizons_overlap(
+                pd.Timestamp(pred[test_row]),
+                pd.Timestamp(evalu[test_row]),
+                pd.Timestamp(pred[3]),
+                pd.Timestamp(evalu[3]),
+            )
+
+    @pytest.mark.parametrize("unit", ["ns", "s"])
+    def test_empty_training_label_inside_a_test_label_is_kept(self, unit: str) -> None:
+        """The mirror case: train rows 4 and 5 have empty labels inside the
+        test label ``[day 3, day 6)`` of row 3, so purge keeps them."""
+        from purgedcv import horizons_overlap
+        from purgedcv.diagnostics import assert_no_temporal_leakage, compute_overlap_fraction
+
+        pred, evalu = self._times(unit)
+        train_idx = np.array([4, 5])
+        test_idx = np.array([3])
+
+        np.testing.assert_array_equal(purge(train_idx, test_idx, pred, evalu), train_idx)
+        assert_no_temporal_leakage(train_idx, test_idx, pred, evalu)
+        assert compute_overlap_fraction(train_idx, test_idx, pred, evalu) == 0.0
+        for train_row in train_idx:
+            assert not horizons_overlap(
+                pd.Timestamp(pred[train_row]),
+                pd.Timestamp(evalu[train_row]),
+                pd.Timestamp(pred[3]),
+                pd.Timestamp(evalu[3]),
+            )
+
+    def test_equal_instants_do_not_overlap(self) -> None:
+        """``evaluation == prediction`` everywhere purges nothing, even when
+        several rows share one timestamp, as on a panel of households."""
+        from purgedcv import horizons_overlap
+
+        pred = pd.Series(pd.to_datetime(["2024-01-01"] * 3 + ["2024-01-02"] * 3))
+        np.testing.assert_array_equal(
+            purge(np.array([0, 1, 3, 4]), np.array([2, 5]), pred, pred), [0, 1, 3, 4]
+        )
+        assert not horizons_overlap(pred[0], pred[0], pred[0], pred[0])

@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 from purgedcv._intervals import overlaps_any_half_open_interval
-from purgedcv._time import _coerce_1d, validate_times
+from purgedcv._time import _coerce_and_validate_times
 from purgedcv._validation import _validate_positional_indices
 
 from ._typing import NDArrayAny, TimesLike
@@ -61,12 +61,27 @@ def purge(
         raise ValueError("purge_horizon must be non-missing, got NaT.")
     if horizon < pd.Timedelta(0):
         raise ValueError(f"purge_horizon must be non-negative, got {horizon}.")
-    prediction_times = _coerce_1d(prediction_times, name="prediction_times")
-    evaluation_times = _coerce_1d(evaluation_times, name="evaluation_times")
-    validate_times(prediction_times, evaluation_times, require_monotonic=False)
+    prediction_times, evaluation_times = _coerce_and_validate_times(
+        prediction_times, evaluation_times, require_monotonic=False
+    )
     n_samples = len(prediction_times)
     train_idx = _validate_positional_indices("train_idx", train_idx, n_samples=n_samples)
     test_idx = _validate_positional_indices("test_idx", test_idx, n_samples=n_samples)
+    return _purge_indices(train_idx, test_idx, prediction_times, evaluation_times, horizon)
+
+
+def _purge_indices(
+    train_idx: NDArrayAny,
+    test_idx: NDArrayAny,
+    prediction_times: NDArrayAny,
+    evaluation_times: NDArrayAny,
+    horizon: pd.Timedelta,
+) -> NDArrayAny:
+    """Purge core for inputs that [`purge`][purgedcv.purge] already validated.
+
+    The splitters call this once per fold with times they validated at
+    construction, so the per-fold cost is the overlap test alone.
+    """
     if len(train_idx) == 0 or len(test_idx) == 0:
         return np.asarray(train_idx)
 

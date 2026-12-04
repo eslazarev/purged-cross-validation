@@ -28,8 +28,8 @@ import numpy as np
 from scipy import stats
 
 from purgedcv._cpcv import CombinatorialPurgedCV
-from purgedcv._time import HorizonLike, _coerce_1d
-from purgedcv._validation import _validate_integer
+from purgedcv._time import HorizonLike, _coerce_1d_with_tz
+from purgedcv._validation import _contiguous_blocks, _validate_integer
 
 from ._typing import NDArrayAny, TimesLike
 
@@ -107,22 +107,6 @@ class PBOResult:
     slope: float
     is_oos_performance: NDArrayAny
     n_combos: int
-
-
-def _contiguous_blocks(n_obs: int, n_splits: int) -> list[NDArrayAny]:
-    """Partition ``range(n_obs)`` into ``n_splits`` contiguous blocks.
-
-    Matches `CombinatorialPurgedCV._iter_test_indices` exactly so the
-    no-purge fast path and the purged splitter path agree on block layout.
-    """
-    block_size, remainder = divmod(n_obs, n_splits)
-    cursor = 0
-    blocks: list[NDArrayAny] = []
-    for k in range(n_splits):
-        size = block_size + (1 if k < remainder else 0)
-        blocks.append(np.arange(cursor, cursor + size, dtype=np.int64))
-        cursor += size
-    return blocks
 
 
 def _iter_is_oos(
@@ -343,17 +327,28 @@ def probability_of_backtest_overfitting(
     # check and the split loop operate on validated 1-D numpy arrays. A scalar
     # or 2-D input is rejected here with a clear message rather than failing
     # later inside len().
-    pred = (
-        _coerce_1d(prediction_times, name="prediction_times")
+    pred_with_tz = (
+        _coerce_1d_with_tz(prediction_times, name="prediction_times")
         if prediction_times is not None
         else None
     )
-    evalu = (
-        _coerce_1d(evaluation_times, name="evaluation_times")
+    evalu_with_tz = (
+        _coerce_1d_with_tz(evaluation_times, name="evaluation_times")
         if evaluation_times is not None
         else None
     )
+    pred = pred_with_tz[0] if pred_with_tz is not None else None
+    evalu = evalu_with_tz[0] if evalu_with_tz is not None else None
     matrix, n_configs, n_obs = _validate_pbo_inputs(returns, n_splits, pred, evalu)
+    if (
+        pred_with_tz is not None
+        and evalu_with_tz is not None
+        and pred_with_tz[1] != evalu_with_tz[1]
+    ):
+        raise ValueError(
+            "prediction_times and evaluation_times must both be timezone-aware "
+            "or both be timezone-naive."
+        )
 
     logits: list[float] = []
     is_perf_best: list[float] = []

@@ -288,6 +288,43 @@ class TestBaseTemporalSplitterSplit:
         np.testing.assert_array_equal(test0, np.arange(10))
         np.testing.assert_array_equal(train0, np.arange(13, 20))
 
+    def test_split_parses_settings_changed_after_construction(self) -> None:
+        """A string set on the public attribute works as it does in __init__."""
+        pred, evalu = _times(n=20, horizon_days=1)
+        cv = _TwoFoldStub(prediction_times=pred, evaluation_times=evalu)
+        cv.embargo = "2D"  # type: ignore[assignment]
+
+        train0, _ = next(cv.split(np.zeros((20, 1))))
+
+        np.testing.assert_array_equal(train0, np.arange(13, 20))
+
+    @pytest.mark.parametrize(
+        ("attr", "value", "error"),
+        [
+            ("purge_horizon", pd.Timedelta(days=-2), "negative"),
+            ("embargo", pd.Timedelta(days=-1), "negative"),
+            ("embargo_observations", -1, "embargo_observations"),
+            ("embargo_fraction", 1.5, "embargo_fraction"),
+        ],
+    )
+    def test_split_rejects_invalid_settings_changed_after_construction(
+        self, attr: str, value: object, error: str
+    ) -> None:
+        pred, evalu = _times(n=20, horizon_days=1)
+        cv = _TwoFoldStub(prediction_times=pred, evaluation_times=evalu)
+        setattr(cv, attr, value)
+
+        with pytest.raises(ValueError, match=error):
+            list(cv.split(np.zeros((20, 1))))
+
+    def test_split_rejects_two_embargo_modes_set_after_construction(self) -> None:
+        pred, evalu = _times(n=20, horizon_days=1)
+        cv = _TwoFoldStub(prediction_times=pred, evaluation_times=evalu, embargo_observations=2)
+        cv.embargo_fraction = 0.1
+
+        with pytest.raises(ValueError, match="mutually exclusive"):
+            list(cv.split(np.zeros((20, 1))))
+
 
 class TestBaseTemporalSplitterWithTimes:
     def test_returns_new_instance_with_rebound_times(self) -> None:

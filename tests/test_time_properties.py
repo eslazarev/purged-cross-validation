@@ -8,9 +8,10 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+import numpy as np
 import pandas as pd
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from purgedcv._time import horizons_overlap, parse_horizon
@@ -71,6 +72,34 @@ class TestHorizonsOverlapProperties:
         b = anchor + pd.Timedelta(seconds=seconds)
         c = b + pd.Timedelta(seconds=seconds)
         assert horizons_overlap(anchor, b, b, c) is False
+
+    @given(interval(), interval())
+    # An empty interval inside the other one, on each side. Random draws
+    # rarely produce a zero-length interval, so pin both cases.
+    @example(
+        a=(pd.Timestamp("2024-01-04"), pd.Timestamp("2024-01-04")),
+        b=(pd.Timestamp("2024-01-03"), pd.Timestamp("2024-01-06")),
+    )
+    @example(
+        a=(pd.Timestamp("2024-01-03"), pd.Timestamp("2024-01-06")),
+        b=(pd.Timestamp("2024-01-04"), pd.Timestamp("2024-01-04")),
+    )
+    def test_agrees_with_the_purge_overlap_rule(
+        self,
+        a: tuple[pd.Timestamp, pd.Timestamp],
+        b: tuple[pd.Timestamp, pd.Timestamp],
+    ) -> None:
+        """``horizons_overlap`` and the purge helper give one answer,
+        including for empty intervals."""
+        from purgedcv._intervals import overlaps_any_half_open_interval
+
+        mask = overlaps_any_half_open_interval(
+            np.array([a[0]], dtype="datetime64[ns]"),
+            np.array([a[1]], dtype="datetime64[ns]"),
+            np.array([b[0]], dtype="datetime64[ns]"),
+            np.array([b[1]], dtype="datetime64[ns]"),
+        )
+        assert bool(mask[0]) == horizons_overlap(a[0], a[1], b[0], b[1])
 
 
 class TestParseHorizonProperties:

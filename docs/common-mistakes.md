@@ -118,8 +118,9 @@ except ValueError as err:
     print(err)  # X length 150 does not match bound prediction_times length 200.
 ```
 
-Filter first, then build the splitter from the filtered times. To keep the
-settings and change the times, use `cv.with_times(...)`.
+If filtering changes the row count, build a new splitter from the filtered
+times. Use `cv.with_times(pred, evalu)` to reuse the settings when the new
+time arrays have the original row count.
 
 ## More than one embargo unit
 

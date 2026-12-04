@@ -44,12 +44,15 @@ scikit-learn. purgedcv adds nothing there.
 
 ## WalkForwardSplit
 
-The training set is always strictly before the test fold. Use
-`window="expanding"` to keep all history, or `window="sliding"` with
-`train_size` to keep a fixed amount. This is the closest match to how most
-trading and forecasting systems run. The cost is that early folds train
-on little data. `test_size` is in rows, so for a panel choose it as a whole
-number of dates.
+Training rows precede test rows in the sorted input. Use `window="expanding"`
+to keep all available history, or `window="sliding"` with `train_size` to
+limit the number of training rows.
+
+`test_size` counts rows. If several rows share a timestamp, a fold boundary
+can split that timestamp between training and testing. For a balanced daily
+panel, choose a multiple of the number of rows per day. If daily counts vary,
+split the sorted unique dates first, map the dates back to rows, then call
+`purge` on those indices to remove overlapping labels.
 
 ## PurgedKFold
 
@@ -112,11 +115,10 @@ to `False`. See [Common mistakes](common-mistakes.md) for the details.
 ## CombinatorialPurgedCV
 
 CPCV splits the sample into `n_splits` groups and tests on every
-combination of `n_test_groups` of them. The fold predictions can be put
-back together into several full backtest paths with `backtest_paths` or
-`reconstruct_paths`, which gives you a spread of outcomes instead of one
-number. It is the right choice when the question is "how much does this
-result depend on which period happened to be the test set?".
+combination of `n_test_groups` of them. Call `cv.backtest_paths(estimator, X, y)`
+to fit a fresh model on each fold and assemble its predictions into backtest
+paths. If you already have one array of predictions per fold in split order,
+pass those arrays to `cv.reconstruct_paths(fold_predictions)`.
 
 ## After a search: PBO, DSR and MinBTL
 
@@ -126,12 +128,9 @@ measure by how much.
 
 - `probability_of_backtest_overfitting` takes a `(n_configs, n_obs)`
   matrix of per-period returns and estimates how often the in-sample best
-  falls below the median out of sample. It measures the selection step:
-  about 0.5 means the in-sample ranking says nothing about the
-  out-of-sample ranking, so picking the winner was no better than picking
-  any candidate. It does not say whether the candidates make money. A set
-  in which every configuration has the same real edge also scores about
-  0.5.
+  falls below the median out of sample. A value near 0.5 means that happens
+  about half the time. If all configurations have identical
+  returns, each winner ties the median and PBO is zero.
 - `deflated_sharpe_ratio` answers the other question: is the winner's
   Sharpe ratio still above zero once you account for the number of trials
   and their spread?
@@ -162,8 +161,8 @@ for name, returns in [("no edge", noise), ("same edge in all", edge)]:
 print(f"MinBTL for Sharpe 1.0 after 50 trials: {minimum_backtest_length(50, 1.0):.1f} years")
 ```
 
-Both sets give a PBO near 0.5, because in both the in-sample winner is
-just one of many equivalent candidates. Only the deflated Sharpe ratio
-tells them apart.
+In this simulation each configuration has its own noise series. Adding
+the same mean return to every series leaves PBO near 0.5 in both sets.
+The winner's deflated Sharpe ratio increases when the mean return rises.
 
 Section 4 of the [Quickstart](quickstart.md) runs all three on one search.

@@ -81,9 +81,10 @@ class WalkForwardSplit(BaseTemporalSplitter):
                 signature.
             evaluation_times: Per-sample evaluation times. Required to apply
                 purge correctly.
-            purge_horizon: Symmetric padding around the test fold's label
-                window; training rows whose label horizon overlaps the
-                padded test horizon are dropped. ``None`` means no purge.
+            purge_horizon: Extra padding added to each side of the test
+                label window, on top of the overlap purge that
+                ``evaluation_times`` already drives. ``None`` means zero
+                padding. Overlapping labels are still purged.
             embargo: Accepted for consistency, but has no effect because
                 walk-forward training rows are all before the test fold.
             embargo_observations: Accepted for consistency; also a no-op for

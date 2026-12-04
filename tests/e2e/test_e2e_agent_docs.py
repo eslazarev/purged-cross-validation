@@ -188,6 +188,8 @@ def test_context7_reads_the_docs_and_the_skill() -> None:
     config = json.loads((REPO_ROOT / "context7.json").read_text())
     assert {"docs", "skills"} <= set(config["folders"])
     assert "docs" not in config["excludeFolders"]
+    assert all(1 <= len(rule) <= 255 for rule in config["rules"])
+    assert all("/" not in name and "\\" not in name for name in config["excludeFiles"])
     for folder in config["folders"]:
         assert (REPO_ROOT / folder).is_dir(), folder
 

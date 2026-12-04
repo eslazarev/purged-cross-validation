@@ -7,7 +7,7 @@ that uses purgedcv, read `skills/purgedcv/SKILL.md` instead.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev,docs]"
+pip install -e ".[dev,docs,optuna]"
 ruff check .
 black --check src tests tools examples/_lcl_harness.py
 mypy src tests

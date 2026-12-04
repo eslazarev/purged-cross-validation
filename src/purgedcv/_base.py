@@ -10,9 +10,9 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from purgedcv._embargo import _validate_embargo_modes, apply_embargo
-from purgedcv._purge import purge
-from purgedcv._time import HorizonLike, _coerce_1d, parse_horizon, validate_times
+from purgedcv._embargo import _embargo_indices, _validate_embargo_modes
+from purgedcv._purge import _purge_indices
+from purgedcv._time import HorizonLike, _coerce_1d, _coerce_and_validate_times, parse_horizon
 from purgedcv._validation import _validate_positional_indices
 
 from ._typing import ArrayLike1D, NDArrayAny, TimesLike
@@ -102,9 +102,9 @@ class BaseTemporalSplitter(ABC):
                 how test folds are formed. The ``groups`` argument passed later
                 to ``split()`` is ignored.
         """
-        pred = _coerce_1d(prediction_times, name="prediction_times")
-        evalu = _coerce_1d(evaluation_times, name="evaluation_times")
-        validate_times(pred, evalu, require_monotonic=True)
+        pred, evalu = _coerce_and_validate_times(
+            prediction_times, evaluation_times, require_monotonic=True
+        )
         self._prediction_times = pred
         self._evaluation_times = evalu
         self.purge_horizon = (
@@ -186,29 +186,30 @@ class BaseTemporalSplitter(ABC):
         effects by comparing only the final split indices.
         """
         n_samples = self._n_samples_or_check(X)
+        horizon, duration, observations, fraction = self._validated_settings()
 
         for test_idx in self._iter_test_indices(n_samples):
             test_idx = _validate_positional_indices("test_idx", test_idx, n_samples=n_samples)
-            candidate_train_idx = self._candidate_train_idx(n_samples, test_idx)
-            purged_train_idx = purge(
+            candidate_train_idx = _validate_positional_indices(
+                "train_idx", self._candidate_train_idx(n_samples, test_idx), n_samples=n_samples
+            )
+            # Times were validated at construction and the settings above, so
+            # call the purge and embargo cores without re-validating per fold.
+            purged_train_idx = _purge_indices(
                 candidate_train_idx,
                 test_idx,
                 self._prediction_times,
                 self._evaluation_times,
-                purge_horizon=self.purge_horizon,
+                horizon,
             )
-            embargoed_train_idx = apply_embargo(
+            embargoed_train_idx = _embargo_indices(
                 purged_train_idx,
                 test_idx,
                 self._prediction_times,
                 self._evaluation_times,
-                embargo=(
-                    self.embargo
-                    if self.embargo_observations is None and self.embargo_fraction is None
-                    else None
-                ),
-                embargo_observations=self.embargo_observations,
-                embargo_fraction=self.embargo_fraction,
+                duration=duration,
+                observations=observations,
+                fraction=fraction,
             )
             final_train_idx = _validate_positional_indices(
                 "final_train_idx",
@@ -222,6 +223,28 @@ class BaseTemporalSplitter(ABC):
                 final_train_idx=final_train_idx,
                 test_idx=test_idx,
             )
+
+    def _validated_settings(
+        self,
+    ) -> tuple[pd.Timedelta, pd.Timedelta | None, int | None, float | None]:
+        """Parse the purge and embargo settings once per ``split()`` call.
+
+        The settings are public attributes, so a caller can change them after
+        construction. The per-fold cores do not validate them, so a negative
+        ``purge_horizon`` would purge too little without this check.
+        """
+        horizon = (
+            parse_horizon(self.purge_horizon) if self.purge_horizon is not None else pd.Timedelta(0)
+        )
+        # The constructor stores a zero duration when a count or fraction mode
+        # is used, so pass the duration only when neither of them is set.
+        uses_duration = self.embargo_observations is None and self.embargo_fraction is None
+        duration, observations, fraction = _validate_embargo_modes(
+            self.embargo if uses_duration else None,
+            self.embargo_observations,
+            self.embargo_fraction,
+        )
+        return horizon, duration, observations, fraction
 
     def _candidate_train_idx(self, n_samples: int, test_idx: NDArrayAny) -> NDArrayAny:
         """Return the candidate training indices BEFORE purge and embargo
@@ -300,9 +323,9 @@ class BaseTemporalSplitter(ABC):
             >>> [len(train) for train, _ in cv.split(features)]
             [8, 8, 8]
         """
-        pred = _coerce_1d(prediction_times, name="prediction_times")
-        evalu = _coerce_1d(evaluation_times, name="evaluation_times")
-        validate_times(pred, evalu, require_monotonic=True)
+        pred, evalu = _coerce_and_validate_times(
+            prediction_times, evaluation_times, require_monotonic=True
+        )
         if len(pred) != len(self._prediction_times):
             raise ValueError(
                 f"with_times got prediction_times of length {len(pred)}; "

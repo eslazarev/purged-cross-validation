@@ -2,12 +2,58 @@
 
 All notable changes to `purged-cross-validation` are recorded here. The
 format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-The 0.0.x series is the pre-1.0 development line. The library's feature
+The 0.x series is the pre-1.0 development line. The library's feature
 work was organised internally as Plans A–D (foundations → splitters →
 backtest paths → metrics); the cumulative feature set delivered by each
 Plan is listed under the published version it shipped in.
 
 ## [Unreleased]
+
+### Fixed
+
+- Mixing timezone-aware PyArrow timestamps with timezone-naive times now
+  raises `ValueError` for regular, chunked, and dictionary-encoded arrays. Previously,
+  `purge` could keep a training row that overlapped a test row.
+- Python sequences of timezone-aware `datetime`/`Timestamp` objects are now
+  normalized to UTC alongside pandas and polars inputs, even when offsets
+  differ across a daylight saving transition.
+- `tools/competitor_benchmark.py` no longer sets `purge_horizon` on top of
+  `evaluation_times` for the three purgedcv splitters, which purged twice the
+  label horizon. The purgedcv rows now keep more training rows, still with
+  zero label overlap.
+- The `check-yaml` pre-commit hook accepts the `!!python/name` tag in
+  `mkdocs.yml`. Before, it rejected the file on every run.
+- `horizons_overlap` returns `False` when either interval is empty, which is
+  the rule that purge and the leakage diagnostics already apply. Before, it
+  reported an overlap for a zero-length interval inside another interval.
+  This is a behavior change for code that calls `horizons_overlap` directly.
+  Purge, embargo and the folds do not change.
+
+### Security
+
+- The release job installs `build`, `twine` and `hatchling` from the
+  hash-locked `tools/release-requirements.txt` and builds with
+  `--no-isolation`, so no unhashed package reaches the wheel. Third-party
+  actions are pinned to commit SHAs, and the release checkout does not keep
+  the job credentials.
+
+### Changed
+
+- `validate_times`, the splitters, `purge`, `apply_embargo`, diagnostics, and
+  `probability_of_backtest_overfitting` now reject mixing timezone-aware and
+  timezone-naive timestamps. Calls where one of `prediction_times` and
+  `evaluation_times` has a timezone and the other does not were accepted
+  before and now raise `ValueError`. Those calls converted the aware side to
+  UTC and compared it with the naive clock, which shifted label horizons by
+  the UTC offset.
+- CI and the contributor install command include the `optuna` extra, so the
+  Optuna cookbook e2e test runs instead of being skipped.
+- Splitters no longer re-validate their times and their purge and embargo
+  settings inside every fold, and no longer repeat the index checks of
+  `purge` and `apply_embargo` there. They check the settings once per
+  `split()` call. Each fold still runs 3 index checks, on the test, candidate
+  and final training indices. `PurgedKFold(10).split` on
+  1,000,000 rows runs about 3 times faster. The folds are unchanged.
 
 ### Documentation
 
@@ -25,6 +71,51 @@ Plan is listed under the published version it shipped in.
   `.devin/wiki.json` steers the DeepWiki page structure.
 - An e2e test runs every example in the two new pages and the skill, checks
   that the quoted error messages match the package, and builds `llms.txt`.
+- The `purge_horizon` parameter of every splitter is described as extra
+  padding on top of the overlap purge that `evaluation_times` drives.
+  `None` means zero padding, and overlapping labels are still purged.
+- `PurgedGroupKFold` states that groups must not share a time range. On a
+  panel where every asset covers the same dates, purge empties every training
+  fold.
+
+## [1.0.0] - 2026-11-16
+
+First stable release. `purgedcv` passed pyOpenSci peer review
+([pyOpenSci/software-submission#348](https://github.com/pyOpenSci/software-submission/issues/348)).
+The public API is the same as in 0.1.12.
+
+### Changed
+
+- Development status classifier is now "Production/Stable".
+
+### Documentation
+
+- pyOpenSci peer-reviewed badge in the README.
+
+## [0.1.12] - 2026-11-08
+
+### Fixed
+
+- `CombinatorialPurgedCV.backtest_paths` passes pandas and polars inputs to
+  the estimator unchanged, taking fold rows by position. Pipelines whose
+  `ColumnTransformer` selects columns by name now work. An unsorted or
+  duplicated index is still fine, as before.
+- `backtest_paths` and `reconstruct_paths` keep non-numeric predictions.
+  String class labels come back as an object array instead of failing with
+  "could not convert string to float". Numeric predictions still give a
+  float array.
+- Predictions that are not one value per row (multi-output models, for
+  example) raise a `ValueError` that names the estimator and the shape,
+  instead of a NumPy broadcasting error.
+
+### Added
+
+- FTSE 100 selection-regret example notebook, contributed in #29.
+- `.github/CODEOWNERS`.
+
+### Documentation
+
+- The README puts installation right after the badges.
 
 ## [0.1.11] - 2026-10-16
 
@@ -456,7 +547,10 @@ Development patch release.
 
 First PyPI release.
 
-[Unreleased]: https://github.com/eslazarev/purged-cross-validation/compare/v0.1.10...HEAD
+[Unreleased]: https://github.com/eslazarev/purged-cross-validation/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/eslazarev/purged-cross-validation/releases/tag/v1.0.0
+[0.1.12]: https://github.com/eslazarev/purged-cross-validation/releases/tag/v0.1.12
+[0.1.11]: https://github.com/eslazarev/purged-cross-validation/releases/tag/v0.1.11
 [0.1.10]: https://github.com/eslazarev/purged-cross-validation/releases/tag/v0.1.10
 [0.1.9]: https://github.com/eslazarev/purged-cross-validation/releases/tag/v0.1.9
 [0.1.8]: https://github.com/eslazarev/purged-cross-validation/releases/tag/v0.1.8

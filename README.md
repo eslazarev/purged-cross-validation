@@ -16,10 +16,50 @@
 [![Checked with mypy](https://www.mypy-lang.org/static/mypy_badge.svg)](https://mypy-lang.org/)
 [![CodeFactor](https://www.codefactor.io/repository/github/eslazarev/purged-cross-validation/badge)](https://www.codefactor.io/repository/github/eslazarev/purged-cross-validation)
 [![Mentioned in Awesome Quant](https://awesome.re/mentioned-badge.svg)](https://github.com/wilsonfreitas/awesome-quant)
+[![pyOpenSci Peer-Reviewed](https://pyopensci.org/badges/peer-reviewed.svg)](https://github.com/pyOpenSci/software-submission/issues/348)
 
 **[Documentation →](https://eslazarev.github.io/purged-cross-validation/)** · **[Example notebooks →](https://github.com/eslazarev/purged-cross-validation/tree/main/examples)** · purge/embargo, walk-forward, and CPCV with PSR/DSR worked end to end on real ICU-mortality, turbofan-RUL, rainfall, and electricity-demand data.
 
 *Cite this software:* see [Citation](#citation) for the Zenodo DOI and a BibTeX entry.
+
+---
+
+## Installation
+
+```bash
+pip install purgedcv
+
+# Or from conda-forge (conda or mamba)
+conda install -c conda-forge purgedcv
+mamba install -c conda-forge purgedcv
+
+# Directly from the repository
+pip install git+https://github.com/eslazarev/purged-cross-validation.git
+```
+
+Time inputs are framework-agnostic: pandas `Series`/`DatetimeIndex`, NumPy
+`datetime64`/`timedelta64` arrays, Python datetime sequences, and Polars
+`Series` are accepted. Polars remains optional; inputs are converted to a
+one-dimensional NumPy array at the API boundary.
+
+### Using purgedcv with AI coding agents
+
+The repository ships an agent skill in
+[`skills/purgedcv/SKILL.md`](skills/purgedcv/SKILL.md). It tells an agent when
+purged CV is needed, how to build `evaluation_times`, which splitter to pick,
+and which mistakes to avoid. In Claude Code, install it with:
+
+```text
+/plugin install purgedcv --marketplace eslazarev/purged-cross-validation
+```
+
+Other agents that read the Agent Skills format can use the same folder. For
+chat assistants, the documentation is also published as plain text in
+[`llms.txt`](https://eslazarev.github.io/purged-cross-validation/llms.txt) and
+[`llms-full.txt`](https://eslazarev.github.io/purged-cross-validation/llms-full.txt).
+If your question is which splitter to use, start with
+[Choosing a splitter](https://eslazarev.github.io/purged-cross-validation/choosing-a-splitter/)
+and [Common mistakes](https://eslazarev.github.io/purged-cross-validation/common-mistakes/).
 
 ---
 
@@ -55,13 +95,12 @@
 
 ## Contents
 
+- [Using purgedcv with AI coding agents](#using-purgedcv-with-ai-coding-agents)
 - [The problem](#the-problem)
 - [Does it actually catch leakage?](#does-it-actually-catch-leakage)
 - [Does an honest CV deploy better?](#does-an-honest-cv-deploy-better)
 - [What about a market with no real edge?](#what-about-a-market-with-no-real-edge)
 - [Example notebooks](#example-notebooks)
-- [Installation](#installation)
-  - [Using purgedcv with AI coding agents](#using-purgedcv-with-ai-coding-agents)
 - [Quickstart](#quickstart)
   - [1. The core primitive: `purge`](#1-the-core-primitive-purge)
   - [2. The post-test buffer: `apply_embargo`](#2-the-post-test-buffer-apply_embargo)
@@ -162,46 +201,6 @@ Fifteen notebooks in [`examples/`](https://github.com/eslazarev/purged-cross-val
 | [predictive_maintenance_nasa](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/predictive_maintenance_nasa.ipynb) | NASA C-MAPSS turbofans | Remaining useful life with an expanding `WalkForwardSplit`. |
 | [precipitation_noaa](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/precipitation_noaa.ipynb) | NOAA GHCN-Daily rainfall | `PurgedKFold` with a purge horizon and an embargo on a one-day-ahead regression. |
 | [energy_demand_pjm](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/energy_demand_pjm.ipynb) | PJM hourly load | CPCV backtest paths with PSR, DSR, and MinTRL, following section 7.4.1 of *Advances in Financial Machine Learning*. |
-
----
-
-## Installation
-
-```bash
-
-pip install purgedcv
-
-# Or from conda-forge (conda or mamba)
-conda install -c conda-forge purgedcv
-mamba install -c conda-forge purgedcv
-
-# Directly from the repository
-pip install git+https://github.com/eslazarev/purged-cross-validation.git
-```
-
-Time inputs are framework-agnostic: pandas `Series`/`DatetimeIndex`, NumPy
-`datetime64`/`timedelta64` arrays, Python datetime sequences, and Polars
-`Series` are accepted. Polars remains optional; inputs are converted to a
-one-dimensional NumPy array at the API boundary.
-
-### Using purgedcv with AI coding agents
-
-The repository ships an agent skill in
-[`skills/purgedcv/SKILL.md`](skills/purgedcv/SKILL.md). It tells an agent when
-purged CV is needed, how to build `evaluation_times`, which splitter to pick,
-and which mistakes to avoid. In Claude Code, install it with:
-
-```text
-/plugin install purgedcv --marketplace eslazarev/purged-cross-validation
-```
-
-Other agents that read the Agent Skills format can use the same folder. For
-chat assistants, the documentation is also published as plain text in
-[`llms.txt`](https://eslazarev.github.io/purged-cross-validation/llms.txt) and
-[`llms-full.txt`](https://eslazarev.github.io/purged-cross-validation/llms-full.txt).
-If your question is which splitter to use, start with
-[Choosing a splitter](https://eslazarev.github.io/purged-cross-validation/choosing-a-splitter/)
-and [Common mistakes](https://eslazarev.github.io/purged-cross-validation/common-mistakes/).
 
 ---
 
@@ -367,7 +366,7 @@ Each test fold is a contiguous block. A middle fold trains on data both before a
 
 ![PurgedKFold over 24 rows: four contiguous test folds, the training set wrapping around each, with the purge gap before and the embargo buffer after removed.](https://raw.githubusercontent.com/eslazarev/purged-cross-validation/main/.github/images/purgedkfold_example.png)
 
-All four splitters (`WalkForwardSplit`, `PurgedKFold`, `PurgedGroupKFold`, `CombinatorialPurgedCV`) satisfy the sklearn splitter protocol and work inside `cross_val_score`, `GridSearchCV`, and `Pipeline`.
+All four splitters (`WalkForwardSplit`, `PurgedKFold`, `PurgedGroupKFold`, `CombinatorialPurgedCV`) implement the scikit-learn splitter protocol. Pass the splitter through `cv=` to `cross_val_score` or `GridSearchCV`. If your model uses a `Pipeline`, pass the pipeline as the estimator.
 
 ---
 

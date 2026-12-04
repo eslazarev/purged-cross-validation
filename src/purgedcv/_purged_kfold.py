@@ -12,7 +12,7 @@ import pandas as pd
 
 from purgedcv._base import BaseTemporalSplitter
 from purgedcv._time import HorizonLike
-from purgedcv._validation import _validate_integer
+from purgedcv._validation import _contiguous_blocks, _validate_integer
 
 from ._typing import ArrayLike1D, NDArrayAny, TimesLike
 
@@ -72,9 +72,10 @@ class PurgedKFold(BaseTemporalSplitter):
             prediction_times: Per-sample prediction times. Bound at
                 construction so [`split`][purgedcv.BaseTemporalSplitter.split] matches the sklearn signature.
             evaluation_times: Per-sample evaluation times.
-            purge_horizon: Symmetric padding around the test fold's label
-                window; training rows whose label horizon overlaps the
-                padded test horizon are dropped. ``None`` means no purge.
+            purge_horizon: Extra padding added to each side of the test
+                label window, on top of the overlap purge that
+                ``evaluation_times`` already drives. ``None`` means zero
+                padding. Overlapping labels are still purged.
             embargo: Post-test embargo duration; training rows whose
                 prediction time falls in any closed window
                 ``[test_evaluation_time, test_evaluation_time + embargo]``
@@ -110,16 +111,7 @@ class PurgedKFold(BaseTemporalSplitter):
         return self.n_splits
 
     def _iter_test_indices(self, n_samples: int) -> list[NDArrayAny]:
-        fold_size, remainder = divmod(n_samples, self.n_splits)
-        # Distribute the remainder across the first `remainder` folds so
-        # all samples are used and fold sizes differ by at most 1.
-        cursor = 0
-        out: list[NDArrayAny] = []
-        for k in range(self.n_splits):
-            sz = fold_size + (1 if k < remainder else 0)
-            out.append(np.arange(cursor, cursor + sz, dtype=np.int64))
-            cursor += sz
-        return out
+        return _contiguous_blocks(n_samples, self.n_splits)
 
 
 class PurgedGroupKFold(BaseTemporalSplitter):
@@ -146,9 +138,13 @@ class PurgedGroupKFold(BaseTemporalSplitter):
     The base class's [`assert_groups_disjoint`][purgedcv.diagnostics.assert_groups_disjoint] enforcement runs on
     every fold automatically because ``groups`` is bound at construction.
 
-    Useful in clinical ML (no patient appears in both sides of a fold),
-    asset CV (no symbol appears in both sides), and any setting where
-    grouped observations must not leak across the train/test boundary.
+    Useful in clinical ML (no patient appears in both sides of a fold) and
+    any setting where grouped observations must not leak across the
+    train/test boundary. Groups must not share a time range. On a panel
+    where every asset covers the same dates, each training label overlaps
+    a test label on the same date, so purge empties every training fold. For such
+    asset panels, combine ``sklearn.model_selection.GroupKFold`` with a
+    time split instead.
 
     Examples:
         >>> import numpy as np
@@ -189,10 +185,10 @@ class PurgedGroupKFold(BaseTemporalSplitter):
                 length as ``prediction_times``. Unique groups are
                 partitioned into ``n_splits`` contiguous blocks in the
                 order returned by ``pd.Series.unique()``.
-            purge_horizon: Symmetric padding around the test fold's
-                label window; cross-group training rows whose label
-                horizon overlaps the padded test horizon are dropped.
-                ``None`` means no purge.
+            purge_horizon: Extra padding added to each side of the test
+                label window, on top of the overlap purge that
+                ``evaluation_times`` already drives. ``None`` means zero
+                padding. Overlapping labels are still purged.
             embargo: Post-test embargo duration. ``None`` means no
                 embargo.
             embargo_observations: Number of row positions to embargo after
@@ -246,14 +242,9 @@ class PurgedGroupKFold(BaseTemporalSplitter):
                 "This is an internal invariant violation."
             )
         groups_array = np.asarray(self._groups)
-        n_groups = len(self._unique_groups)
-        block_size, remainder = divmod(n_groups, self.n_splits)
-        cursor = 0
         out: list[NDArrayAny] = []
-        for k in range(self.n_splits):
-            sz = block_size + (1 if k < remainder else 0)
-            block = self._unique_groups[cursor : cursor + sz]
-            cursor += sz
+        for positions in _contiguous_blocks(len(self._unique_groups), self.n_splits):
+            block = [self._unique_groups[i] for i in positions]
             mask = np.isin(groups_array, block)
             out.append(np.where(mask)[0].astype(np.int64))
         return out

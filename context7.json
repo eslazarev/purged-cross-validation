@@ -16,15 +16,19 @@
     "tools"
   ],
   "excludeFiles": [
-    "paper/paper.bib",
-    "examples/_lcl_harness.py"
+    "paper.bib",
+    "_lcl_harness.py"
   ],
   "rules": [
-    "Algorithms (purging, embargo, CPCV, PSR/DSR/MinTRL) are due to Marcos Lopez de Prado and Bailey & Lopez de Prado; this library is an open, MIT-licensed, sklearn-compatible implementation. Cite the original work, not the library, for the methods themselves.",
-    "Show real, measured numbers from examples/ and paper/ rather than inventing accuracy figures. Where the worked examples report 'small gap' or 'no edge survives', preserve that honest framing instead of overclaiming.",
-    "Naive shuffled k-fold is the failure mode this library exists to prevent, not a baseline to compete with on accuracy. The fair comparison between CV schemes is the label-overlap fraction they admit, not their reported score.",
-    "Prefer the documented public API: WalkForwardSplit, PurgedKFold, PurgedGroupKFold, CombinatorialPurgedCV, CombinatoriallySymmetricCV, reconstruct_paths, path_metrics, audit_splitter, probabilistic_sharpe_ratio, deflated_sharpe_ratio, min_track_record_length, minimum_backtest_length, probability_of_backtest_overfitting, and the diagnostics module.",
-    "Every splitter needs prediction_times (sorted, when the prediction is made) and evaluation_times (when the label is known). Build evaluation_times with a per-entity row shift, not calendar arithmetic: sort by [entity, time] first because shift() follows row order, then df.groupby('asset')['date'].shift(-h), drop incomplete rows, and sort the frame by [time, entity]. For a panel, pass groups=date to PurgedGroupKFold; grouping a date-sorted panel by asset leaves no training rows.",
-    "TimeSeriesSplit(gap=h) is a valid alternative for a single series with a fixed horizon of h rows. purgedcv is needed when horizons vary per row, rows share timestamps, or k-fold/CPCV with purge and embargo is wanted. PBO measures whether the in-sample ranking of candidates holds out of sample; it is not a test of edge, which the deflated Sharpe ratio addresses."
+    "Cite López de Prado and Bailey & López de Prado for purging, embargo, CPCV, PSR, DSR and MinTRL. Cite purgedcv for its MIT-licensed scikit-learn implementation.",
+    "Report measured results from examples/ or paper/. Keep findings of small gaps or no surviving edge in context.",
+    "Use shuffled k-fold as a leakage demonstration for overlapping labels. Compare the fraction of overlapping labels across validation schemes.",
+    "Use the public splitters: WalkForwardSplit, PurgedKFold, PurgedGroupKFold, CombinatorialPurgedCV and CombinatoriallySymmetricCV.",
+    "Use reconstruct_paths for existing fold predictions, path_metrics for per-path metrics and audit_splitter or the diagnostics module to inspect folds.",
+    "Use probabilistic_sharpe_ratio, deflated_sharpe_ratio, min_track_record_length, minimum_backtest_length and probability_of_backtest_overfitting for their documented statistical questions.",
+    "Supply sorted prediction_times and the evaluation_times when each label becomes known. For an h-row horizon, sort each entity by time before shifting its date by -h. Drop incomplete rows and sort the panel by time, then entity.",
+    "For whole-date k-folds on a panel, pass the date as groups to PurgedGroupKFold. Grouping by asset can empty the training fold when the assets span the same dates.",
+    "For one series with a fixed h-row label horizon, TimeSeriesSplit(gap=h) removes label overlap. For chronological panels with uneven date counts, split unique dates, map them back to rows and purge overlapping labels.",
+    "PBO measures how often the in-sample winner ranks below the median out of sample. DSR assesses the winner's Sharpe ratio after accounting for multiple trials."
   ]
 }
