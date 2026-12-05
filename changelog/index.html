@@ -340,6 +340,60 @@
   
   
   
+    <li class="md-nav__item">
+      <a href="../choosing-a-splitter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Choosing a splitter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../common-mistakes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Common mistakes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
     
     
     
@@ -354,10 +408,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
         
           
-          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
             
   
   
@@ -375,8 +429,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_4">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -2369,6 +2423,20 @@ Plan is listed under the published version it shipped in.</p>
 </ul>
 <h3 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h3>
 <ul>
+<li>New "Choosing a splitter" page: which splitter answers which validation
+  question, panels grouped by date, and PBO, DSR and MinBTL after a search.</li>
+<li>New "Common mistakes" page with the errors purgedcv raises for unsorted
+  rows, backward label shifts and length mismatches, plus the mistakes it
+  cannot detect. One of them is grouping a date-sorted panel by asset, which
+  leaves every fold with no training rows.</li>
+<li>The docs site now publishes <code>llms.txt</code> and <code>llms-full.txt</code> through
+  <code>mkdocs-llmstxt</code>, which is added to the <code>docs</code> extra.</li>
+<li>An agent skill in <code>skills/purgedcv/SKILL.md</code>, installable as a Claude Code
+  plugin from this repository. <code>AGENTS.md</code> covers agents that change the
+  package itself. <code>context7.json</code> now indexes <code>docs/</code> and the skill, and
+  <code>.devin/wiki.json</code> steers the DeepWiki page structure.</li>
+<li>An e2e test runs every example in the two new pages and the skill, checks
+  that the quoted error messages match the package, and builds <code>llms.txt</code>.</li>
 <li>The <code>purge_horizon</code> parameter of every splitter is described as extra
   padding on top of the overlap purge that <code>evaluation_times</code> drives.
   <code>None</code> means zero padding, and overlapping labels are still purged.</li>

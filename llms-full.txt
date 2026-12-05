@@ -1,0 +1,2479 @@
+# purgedcv
+
+> scikit-learn-compatible purged and combinatorial cross-validation for time-series and financial machine learning
+
+purgedcv is an MIT-licensed, scikit-learn-compatible Python package for leakage-aware cross-validation on time-series and financial data. Every splitter needs prediction_times (when the prediction is made, sorted) and evaluation_times (when the label is known).
+
+# Start here
+
+# purgedcv
+
+Cross-validation, the textbook kind, assumes the rows are exchangeable. For a lot of real data they are not. Time-series labels overlap with their neighbours, panel data has repeated customers, and a backtest needs more than a single train-then-test cut to be honest about its own overfitting. `purgedcv` is the scikit-learn-compatible answer to that.
+
+It ships purging and time-, observation-, or fraction-based embargoing of overlapping labels, expanding and rolling walk-forward validation, purged and group-purged k-fold, Combinatorial Purged Cross-Validation with backtest-path reconstruction, and the Probabilistic, Deflated, and Minimum-Track-Record Sharpe statistics. Every splitter speaks the standard sklearn splitter protocol. It drops straight into `cross_val_score`, `GridSearchCV`, and `Pipeline`.
+
+The algorithms are not new. They are Marcos López de Prado's (2018), with the statistical metrics from Bailey and López de Prado (2012, 2014). This library is an open, MIT-licensed, typed implementation, checked against the original papers and pinned by more than 500 tests.
+
+## Where to start
+
+- [Installation](https://eslazarev.github.io/purged-cross-validation/installation/index.md) — `pip install purgedcv` or `conda install -c conda-forge purgedcv`, optional extras.
+- [Quickstart](https://eslazarev.github.io/purged-cross-validation/quickstart/index.md) — three short runnable snippets.
+- [API reference](https://eslazarev.github.io/purged-cross-validation/api/index.md) — autodoc for every public symbol.
+- [Examples](https://eslazarev.github.io/purged-cross-validation/examples/index.md) — fifteen worked notebooks on real public data.
+- [Methodology](https://eslazarev.github.io/purged-cross-validation/methodology/index.md) — the underlying problem and the prior-art gap.
+- [Paper (JOSS)](https://github.com/eslazarev/purged-cross-validation/blob/main/paper/paper.md) — the software paper.
+
+## What the library is for
+
+The point is not to push accuracy up. It is to stop naive shuffled cross-validation from quietly raising a model's *reported* accuracy by leaking the answer through overlapping labels or by quietly remembering the customer. Done correctly, the honest score is usually lower than the naive one. That is the whole point.
+
+A controlled example: on a target built from pure noise (nothing can predict it), default `KFold(shuffle=True)` reports R² = +0.92 with 100 % train/test label overlap. `PurgedKFold` returns the correct verdict — no skill, zero overlap. Same model, same data, different split.
+
+A measured example: on the full UK Low Carbon London smart-meter population (4,284 households), the temporal leak between naive shuffled k-fold and walk-forward is small. 1.60 % in relative WAPE terms, 95 % CI 1.27 to 1.94. The leak that actually bites is by household: scoring on unseen customers is 6.03 % worse than the pooled temporal estimate (95 % CI 4.93 to 7.12). Which cross-validation scheme you need follows from what you intend to deploy on, and a pipeline that cannot also say "small gap here" is not a measurement.
+
+## Cite this software
+
+See [`CITATION.cff`](https://github.com/eslazarev/purged-cross-validation/blob/main/CITATION.cff) or the [JOSS paper](https://github.com/eslazarev/purged-cross-validation/blob/main/paper/paper.md).
+
+# Installation
+
+`purgedcv` is on PyPI and conda-forge, and requires Python 3.11 or newer.
+
+## From PyPI
+
+The base install gets the splitters, metrics, and diagnostics:
+
+```
+pip install purgedcv
+```
+
+## From conda-forge
+
+For conda or mamba users, the package is published on conda-forge:
+
+```
+conda install -c conda-forge purgedcv
+# or
+mamba install -c conda-forge purgedcv
+```
+
+## Optional extras
+
+Each extra is independent; install only what you need.
+
+To run the fifteen worked notebooks in `examples/` (Jupyter, Matplotlib, the `pricehub` OHLC fetcher for the crypto examples):
+
+```
+pip install "purgedcv[examples]"
+```
+
+To run the test suite, the linter, and the type checker the same way CI does:
+
+```
+pip install "purgedcv[dev]"
+```
+
+Then the gates locally are:
+
+```
+ruff check .
+black --check src tests tools examples/_lcl_harness.py
+mypy src tests
+pytest -q
+```
+
+To build this documentation site locally:
+
+```
+pip install "purgedcv[docs]"
+mkdocs serve
+```
+
+## From source
+
+```
+git clone https://github.com/eslazarev/purged-cross-validation.git
+cd purged-cross-validation
+python -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev,docs]"
+```
+
+The build backend is `hatchling`; no special steps are required.
+
+## Verifying the install
+
+```
+python -c "import purgedcv; print(purgedcv.__version__)"
+```
+
+should print the installed version. The full public surface is in [`purgedcv.__all__`](https://eslazarev.github.io/purged-cross-validation/api/index.md).
+
+## Time and group inputs
+
+`prediction_times` and `evaluation_times` accept pandas `Series` or `DatetimeIndex`, numpy `datetime64` or `timedelta64` arrays, Python lists of datetime/Timestamp/timedelta values, and polars `Series`. They are coerced to a 1-D numpy array once at the boundary and must hold a datetime64 or timedelta64 dtype; tz-aware pandas input is normalized to UTC.
+
+`groups` accepts the same container types but holds arbitrary 1-D labels (integers, strings, categories), not timestamps.
+
+polars is never imported, so it is not a runtime dependency, only an optional convenience for callers who already hold a polars `Series`. The accepted-input type aliases `TimesLike` (for times) and `ArrayLike1D` (for labels) are exported from `purgedcv` for annotating your own code.
+
+# Quickstart
+
+Start with the row-level primitives, then use a splitter with sklearn. Section 3 builds CPCV prediction paths and shows a separate deflated-Sharpe example. Section 4 checks a whole search: paths from your own fitting loop, CSCV and PBO, and the minimum backtest length. Each numbered section runs after a fresh `pip install purgedcv`. Run it from top to bottom: the smaller follow-on snippets reuse variables from that section.
+
+## 1. Row-level primitives
+
+The two functions `purge` and `apply_embargo` are the building blocks every splitter ships on top of. They take positional indices, the prediction and evaluation timestamps for every row, and return the training indices that survive.
+
+```
+import numpy as np
+import pandas as pd
+from purgedcv import apply_embargo, purge
+
+n = 1000
+pred = pd.Series(pd.date_range("2024-01-01", periods=n, freq="D"))
+evalu = pred + pd.Timedelta(days=5)  # 5-day forward label
+
+train_idx = np.arange(0, 800)
+test_idx = np.arange(800, 900)
+
+train_kept = purge(
+    train_idx, test_idx,
+    prediction_times=pred,
+    evaluation_times=evalu,
+    purge_horizon=pd.Timedelta("5D"),
+)
+train_kept = apply_embargo(
+    train_kept, test_idx,
+    prediction_times=pred,
+    evaluation_times=evalu,
+    embargo="2D",
+)
+print(len(train_idx), "->", len(train_kept), "after purge + embargo")
+```
+
+The standalone `purge` primitive takes a `pd.Timedelta` for its padding. Splitter constructors also accept strings such as `"5D"`.
+
+### Choosing an embargo unit
+
+Every splitter, `apply_embargo`, PBO, and `assert_embargo_respected` accepts the same three mutually exclusive modes:
+
+```
+# Wall-clock duration
+apply_embargo(train_idx, test_idx, pred, evalu, embargo="2D")
+
+# Fixed number of rows after each contiguous test block
+apply_embargo(train_idx, test_idx, pred, evalu, embargo_observations=10)
+
+# floor(n_samples * 0.01) rows after each contiguous test block
+apply_embargo(train_idx, test_idx, pred, evalu, embargo_fraction=0.01)
+```
+
+Use a duration when elapsed time carries the dependency. Use rows or a fraction for bar-based data where serial dependence is naturally expressed in observations. CPCV applies the positional window separately after every non-adjacent test block. Supplying more than one mode raises `ValueError`.
+
+`WalkForwardSplit` accepts the same parameters for constructor consistency, but its training candidates are always strictly before the test fold, so an asymmetric post-test embargo has no rows to remove. Its effective boundary control is `purge_horizon`.
+
+## 2. PurgedKFold in `cross_val_score`
+
+Every splitter follows the scikit-learn splitter protocol, so it works inside `cross_val_score`, `GridSearchCV`, and `Pipeline` without glue code.
+
+```
+import numpy as np
+import pandas as pd
+from sklearn.ensemble import GradientBoostingRegressor
+from sklearn.model_selection import cross_val_score
+from purgedcv import PurgedKFold
+
+n, h = 1000, 5
+rng = np.random.default_rng(0)
+features = rng.standard_normal((n, 4))
+labels = rng.standard_normal(n)
+pred = pd.Series(pd.date_range("2024-01-01", periods=n, freq="D"))
+evalu = pred + pd.Timedelta(days=h)
+
+cv = PurgedKFold(
+    n_splits=5,
+    prediction_times=pred,
+    evaluation_times=evalu,
+    purge_horizon=f"{h}D",
+    embargo=f"{h}D",
+)
+scores = cross_val_score(GradientBoostingRegressor(random_state=0), features, labels, cv=cv)
+print("honest R^2 per fold:", scores)
+```
+
+`PurgedGroupKFold` (entity-level holdout) and `WalkForwardSplit` (chronological train-on-the-past, expanding or rolling) follow the same constructor pattern.
+
+### Audit what each fold removed
+
+Inspect the splitter first. Before a large model search, call `audit_splitter`. It uses the same internal fold pipeline as `split()` and reports each filtering stage rather than trying to reconstruct it from the final indices.
+
+```
+from purgedcv import audit_splitter
+
+report = audit_splitter(cv, features)
+print(report[[
+    "fold",
+    "candidate_train_size",
+    "final_train_size",
+    "train_nonempty",
+    "rows_removed_by_purge",
+    "rows_removed_by_embargo",
+    "rows_removed_by_finalization",
+    "rows_added_by_finalization",
+    "candidate_overlap_fraction",
+    "final_overlap_fraction",
+    "train_block_count",
+    "test_block_count",
+]])
+```
+
+`candidate_overlap_fraction` describes the unfiltered candidate train set using the splitter's configured `purge_horizon`. For a non-empty candidate set it equals `rows_removed_by_purge / candidate_train_size`; it is defined as zero when the candidate set is empty. Indices returned by `cv.split()` are already final, so passing them to `compute_overlap_fraction` reproduces `final_overlap_fraction`, not the candidate value. The standalone function can reproduce the candidate value only when you already own the pre-purge indices of a custom split and pass the same purge horizon.
+
+For built-in splitters, `final_overlap_fraction` should be zero and `temporal_leakage_free` true. On an empty train set that truth is vacuous, so check `train_nonempty` before treating a fold as usable. A sliding `WalkForwardSplit` performs its window truncation during finalization, hence the count appears under `rows_removed_by_finalization`. Built-in splitters never add rows there; a positive `rows_added_by_finalization` flags a custom finalizer that introduced or swapped indices.
+
+The four time-envelope columns are outer bounds, not claims that the rows form one continuous window. CPCV folds can have several disjoint blocks whose train and test envelopes overlap while the actual horizons remain clean; use `train_block_count`, `test_block_count`, and `final_overlap_fraction` together. Subclasses that override `split()` cannot be audited and raise a clear error; customize the documented internal hooks instead. Malformed inputs and final indices also fail validation normally.
+
+### Sample weights
+
+The splitters carry no scorer of their own; they stay drop-in to scikit-learn, so sample weights travel through sklearn's own metadata routing rather than through any `purgedcv` argument. Enable routing once, then have the estimator request the weight for `fit`. The split itself is unaffected: weights ride along with the rows each fold keeps.
+
+```
+import numpy as np
+import pandas as pd
+import sklearn
+from sklearn.linear_model import Ridge
+from sklearn.metrics import make_scorer, mean_squared_error
+from sklearn.model_selection import cross_val_score
+from purgedcv import PurgedKFold
+
+n, h = 300, 5
+rng = np.random.default_rng(0)
+features = rng.standard_normal((n, 3))
+labels = rng.standard_normal(n)
+weights = rng.uniform(0.5, 1.5, n)
+pred = pd.Series(pd.date_range("2024-01-01", periods=n, freq="D"))
+evalu = pred + pd.Timedelta(days=h)
+cv = PurgedKFold(n_splits=5, prediction_times=pred, evaluation_times=evalu,
+                 purge_horizon=f"{h}D")
+
+sklearn.set_config(enable_metadata_routing=True)
+
+# Train-time weighting only. The estimator requests the weight for fit and
+# explicitly declines it for score, so cross_val_score knows where it goes.
+est = Ridge().set_fit_request(sample_weight=True).set_score_request(sample_weight=False)
+scores = cross_val_score(est, features, labels, cv=cv, params={"sample_weight": weights})
+
+# Weight the score as well: route the weight into fit and into a scorer that
+# also requests it. Without this, the default scorer leaves the test fold
+# unweighted.
+est = Ridge().set_fit_request(sample_weight=True)
+scorer = make_scorer(mean_squared_error, greater_is_better=False).set_score_request(
+    sample_weight=True
+)
+scores_w = cross_val_score(est, features, labels, cv=cv, scoring=scorer,
+                           params={"sample_weight": weights})
+```
+
+The gotcha is the second case: if you route `sample_weight` but leave the default scorer, sklearn raises `UnsetMetadataPassedError` because the scorer neither requested nor declined the weight. Decline it with `set_score_request(sample_weight=False)` for train-only weighting, or pass a scorer that requests it for weighted evaluation.
+
+## 3. CPCV + backtest paths + deflated Sharpe
+
+CPCV fits on each purged fold and assembles out-of-sample predictions into backtest paths. With six groups and two test groups per fold, there are 15 folds and five paths. The example below uses random regression targets, not market returns.
+
+```
+import numpy as np
+import pandas as pd
+from sklearn.linear_model import Ridge
+from purgedcv import CombinatorialPurgedCV
+
+n = 800
+rng = np.random.default_rng(0)
+features = rng.standard_normal((n, 5))
+labels = rng.standard_normal(n)
+pred = pd.Series(pd.date_range("2024-01-01", periods=n, freq="D"))
+evalu = pred + pd.Timedelta(days=3)
+
+cpcv = CombinatorialPurgedCV(
+    n_splits=6,
+    n_test_groups=2,
+    prediction_times=pred,
+    evaluation_times=evalu,
+    purge_horizon="3D",
+)
+paths = cpcv.backtest_paths(Ridge(), features, labels)
+print("Prediction paths:", paths.shape)  # (5, 800)
+```
+
+These are predictions. They are not strategy returns, and five CPCV paths are not five independent model trials. A trading application must define how predictions become positions and then account for realised returns and costs before computing a Sharpe ratio.
+
+### Deflated Sharpe needs a return series
+
+Here is a separate example. Simulate 20 independent candidate return series, then select the candidate with the highest observed Sharpe. DSR takes that candidate's full return series, not its scalar Sharpe. The correction uses all 20 trials and the variance of their per-observation Sharpes, including the candidates that lost the selection.
+
+```
+import numpy as np
+from purgedcv import deflated_sharpe_ratio
+
+rng = np.random.default_rng(42)
+n_trials, n_obs = 20, 252
+trial_returns = rng.normal(0.0, 0.01, size=(n_trials, n_obs))
+trial_sharpes = trial_returns.mean(axis=1) / trial_returns.std(axis=1, ddof=1)
+best_trial = int(np.argmax(trial_sharpes))
+selected_returns = trial_returns[best_trial]
+var_sharpe = float(trial_sharpes.var(ddof=1))
+dsr = deflated_sharpe_ratio(
+    selected_returns,
+    n_trials=n_trials,
+    var_sharpe=var_sharpe,
+)
+print("Deflated Sharpe probability:", dsr)
+```
+
+The simulated trials are independent by construction. Real model searches often produce correlated candidates; the trial count then needs more care. See the [Optuna cookbook](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/optuna_dsr_cookbook.py) for recording a search and estimating an effective count. Keep Sharpe units consistent: this example does not annualise them.
+
+For a worked time-series regression example, see [`examples/energy_demand_pjm.ipynb`](https://eslazarev.github.io/purged-cross-validation/examples/index.md).
+
+## 4. Checking a search: own fit loop, CSCV, PBO and MinBTL
+
+`backtest_paths` fits a scikit-learn estimator for you. When you fit each fold yourself, for example with a custom training loop or a model outside scikit-learn, collect one prediction array per fold in `split` order and pass the list to `reconstruct_paths`. The result has the same layout as `backtest_paths`.
+
+```
+import numpy as np
+import pandas as pd
+from sklearn.linear_model import Ridge
+from purgedcv import CombinatorialPurgedCV
+
+n = 600
+rng = np.random.default_rng(1)
+features = rng.standard_normal((n, 4))
+labels = features @ np.array([0.4, -0.2, 0.0, 0.1]) + rng.standard_normal(n)
+pred = pd.Series(pd.date_range("2024-01-01", periods=n, freq="D"))
+evalu = pred + pd.Timedelta(days=2)
+
+cpcv = CombinatorialPurgedCV(
+    n_splits=6,
+    n_test_groups=2,
+    prediction_times=pred,
+    evaluation_times=evalu,
+    purge_horizon="2D",
+)
+
+fold_predictions = []
+for train_idx, test_idx in cpcv.split(features):
+    model = Ridge().fit(features[train_idx], labels[train_idx])
+    fold_predictions.append(model.predict(features[test_idx]))
+
+manual_paths = cpcv.reconstruct_paths(fold_predictions)
+print("Paths from the manual loop:", manual_paths.shape)  # (5, 600)
+```
+
+The module-level `purgedcv.reconstruct_paths` does the same job when you only have the fold predictions and fold test indices, without the splitter object.
+
+### CSCV and the probability of backtest overfitting
+
+`CombinatoriallySymmetricCV` is CPCV with half of the blocks held out in every split. `probability_of_backtest_overfitting` runs it over a matrix of candidate return series. In each split it picks the candidate with the best in-sample Sharpe and checks where that candidate ranks out of sample. PBO is the share of splits where it lands below the median. In the example none of the 50 candidates has an edge, so PBO should sit near 0.5.
+
+```
+import numpy as np
+import pandas as pd
+from purgedcv import CombinatoriallySymmetricCV, probability_of_backtest_overfitting
+
+rng = np.random.default_rng(7)
+n_configs, n_obs = 50, 960
+candidate_returns = rng.normal(0.0, 0.01, size=(n_configs, n_obs))
+days = pd.Series(pd.date_range("2022-01-03", periods=n_obs, freq="B"))
+
+cscv = CombinatoriallySymmetricCV(
+    n_splits=8, prediction_times=days, evaluation_times=days
+)
+in_sample, out_of_sample = next(cscv.split(candidate_returns.T))
+print("CSCV splits:", cscv.get_n_splits())  # C(8, 4) = 70
+print("Rows per half:", len(in_sample), len(out_of_sample))  # 480 480
+
+result = probability_of_backtest_overfitting(candidate_returns, n_splits=8)
+print(f"PBO {result.pbo:.2f} over {result.n_combos} splits")  # PBO 0.57 over 70 splits
+```
+
+### Minimum backtest length
+
+The best of 50 noise candidates still shows a positive annualised Sharpe. `minimum_backtest_length` gives the number of years a backtest needs before an annualised Sharpe of a given size is more than the best of that many lucky tries. This sample has fewer years than that, so even a Sharpe of 1 would not be evidence of skill.
+
+```
+from purgedcv import minimum_backtest_length
+
+annual_sharpes = (
+    candidate_returns.mean(axis=1) / candidate_returns.std(axis=1, ddof=1) * np.sqrt(252)
+)
+years_of_data = n_obs / 252
+min_years = minimum_backtest_length(n_configs, target_sharpe=1.0)
+print(f"Best annualised Sharpe: {annual_sharpes.max():.2f}")  # 0.85
+print(f"{years_of_data:.1f} years of data; MinBTL {min_years:.1f} years")  # 3.8 vs 5.2
+```
+
+[`examples/backtest_overfitting_audit.ipynb`](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/backtest_overfitting_audit.ipynb) runs the same checks on a real Optuna search over BTC/USDT strategies.
+
+# Choosing a splitter
+
+Pick the splitter by asking how the model will be used once it is deployed. Every splitter below needs two time columns. `prediction_times` is when you make the prediction, and `evaluation_times` is when its label becomes known. If the label is the return over the next five bars, the evaluation time is five bars later.
+
+| Your situation                                                                      | Use                                                                    |
+| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| You retrain on the past and predict the next period, and you want CV to replay that | `WalkForwardSplit`                                                     |
+| History is short and you want every period tested once                              | `PurgedKFold`                                                          |
+| Many rows share a timestamp, such as a panel of assets or one row per store per day | `PurgedGroupKFold` with `groups` set to the date                       |
+| You want a distribution of backtest paths instead of a single one                   | `CombinatorialPurgedCV`                                                |
+| You already ran a search and want to know how likely the winner is overfit          | `CombinatoriallySymmetricCV` and `probability_of_backtest_overfitting` |
+
+## When the scikit-learn splitters are enough
+
+Shuffled `KFold` assumes rows are exchangeable. That fails as soon as labels overlap in time: a five-day forward return computed on Monday shares four days with Tuesday's, so a shuffled split trains on almost the same answer it is tested on. Flexible models notice. A deep random forest can look excellent in shuffled CV and then lose, on the next year of data, to the simpler model an honest split would have picked. The FTSE and crypto example notebooks in this repository both show this.
+
+`TimeSeriesSplit` keeps order, and its `gap` parameter drops a fixed number of rows before each test fold. For a single series whose label always ends `h` rows later, `gap=h` removes the overlap, and that is a perfectly good setup. A fixed gap stops being enough in three cases:
+
+- the horizon varies from row to row, for example labels that end when a price hits a barrier or an event happens;
+- several rows share a timestamp, as in a panel, so `h` dates are not `h` rows and a fold boundary can cut through a date;
+- you want k-fold with test blocks in the middle of the sample, where the rows after each block also need an embargo.
+
+purgedcv works from each row's label interval instead of a row count, so these cases need no hand-tuned gap.
+
+If your labels resolve immediately and rows are independent, use plain scikit-learn. purgedcv adds nothing there.
+
+## WalkForwardSplit
+
+Training rows precede test rows in the sorted input. Use `window="expanding"` to keep all available history, or `window="sliding"` with `train_size` to limit the number of training rows.
+
+`test_size` counts rows. If several rows share a timestamp, a fold boundary can split that timestamp between training and testing. For a balanced daily panel, choose a multiple of the number of rows per day. If daily counts vary, split the sorted unique dates first, map the dates back to rows, then call `purge` on those indices to remove overlapping labels.
+
+## PurgedKFold
+
+Contiguous test blocks tile the whole sample, so earlier folds train on later data. Purge removes training rows whose label window overlaps the test window, and an embargo drops a buffer after each test block. Use it when history is too short for walk-forward. The price is an assumption: the relationship should not drift much over the sample.
+
+## PurgedGroupKFold for panels
+
+Splitters require `prediction_times` to be sorted. In a panel the same date appears once per asset, so sort by date first and use the date as the group. Each test fold then contains whole dates, and purge still drops overlapping labels from neighbouring dates.
+
+```
+import numpy as np
+import pandas as pd
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import cross_val_score
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from purgedcv import PurgedGroupKFold, audit_splitter
+
+rng = np.random.default_rng(0)
+dates = pd.bdate_range("2023-01-02", periods=250)
+panel = pd.DataFrame(
+    [(d, a) for d in dates for a in ["AAA", "BBB", "CCC", "DDD"]],
+    columns=["date", "asset"],
+)
+panel["close"] = 100 * np.exp(rng.normal(0, 0.01, len(panel)).cumsum())
+# shift() follows row order, so put each asset's rows in date order first.
+panel = panel.sort_values(["asset", "date"])
+# The label ends five rows later for the same asset, not five calendar days later.
+panel["label_end"] = panel.groupby("asset")["date"].shift(-5)
+panel["future_close"] = panel.groupby("asset")["close"].shift(-5)
+panel = panel.dropna().sort_values(["date", "asset"]).reset_index(drop=True)
+
+X = rng.standard_normal((len(panel), 3))
+y = (panel["future_close"] > panel["close"]).astype(int)
+
+cv = PurgedGroupKFold(
+    n_splits=5,
+    prediction_times=panel["date"],
+    evaluation_times=panel["label_end"],
+    groups=panel["date"],
+)
+model = make_pipeline(StandardScaler(), LogisticRegression())
+scores = cross_val_score(model, X, y, cv=cv, scoring="roc_auc")
+report = audit_splitter(cv, X)
+print(report[["fold", "final_train_size", "rows_removed_by_purge"]])
+```
+
+Grouping by asset does not work on a date-sorted panel. Every asset spans the whole period, so each test fold covers every date and purge removes all training rows. `audit_splitter` shows this as `train_nonempty` equal to `False`. See [Common mistakes](https://eslazarev.github.io/purged-cross-validation/common-mistakes/index.md) for the details.
+
+## CombinatorialPurgedCV
+
+CPCV splits the sample into `n_splits` groups and tests on every combination of `n_test_groups` of them. Call `cv.backtest_paths(estimator, X, y)` to fit a fresh model on each fold and assemble its predictions into backtest paths. If you already have one array of predictions per fold in split order, pass those arrays to `cv.reconstruct_paths(fold_predictions)`.
+
+## After a search: PBO, DSR and MinBTL
+
+Honest folds do not fix selection. Pick the best of many configurations and its score is inflated even when every fold was clean. Three tools measure by how much.
+
+- `probability_of_backtest_overfitting` takes a `(n_configs, n_obs)` matrix of per-period returns and estimates how often the in-sample best falls below the median out of sample. A value near 0.5 means that happens about half the time. If all configurations have identical returns, each winner ties the median and PBO is zero.
+- `deflated_sharpe_ratio` answers the other question: is the winner's Sharpe ratio still above zero once you account for the number of trials and their spread?
+- `minimum_backtest_length` gives the number of years a backtest must cover before a given annualised Sharpe beats what `n_trials` random tries would produce.
+
+```
+from purgedcv import (
+    deflated_sharpe_ratio,
+    minimum_backtest_length,
+    probability_of_backtest_overfitting,
+)
+
+def pbo_and_dsr(returns):
+    sharpes = returns.mean(axis=1) / returns.std(axis=1, ddof=1)
+    winner = returns[int(np.argmax(sharpes))]
+    pbo = probability_of_backtest_overfitting(returns, n_splits=8).pbo
+    dsr = deflated_sharpe_ratio(winner, n_trials=len(returns), var_sharpe=float(sharpes.var(ddof=1)))
+    return pbo, dsr
+
+# 50 configurations, 960 business days each
+noise = np.random.default_rng(7).normal(0.0, 0.01, size=(50, 960))
+edge = np.random.default_rng(7).normal(0.002, 0.01, size=(50, 960))
+for name, returns in [("no edge", noise), ("same edge in all", edge)]:
+    pbo, dsr = pbo_and_dsr(returns)
+    print(f"{name}: PBO = {pbo:.2f}, DSR = {dsr:.2f}")
+print(f"MinBTL for Sharpe 1.0 after 50 trials: {minimum_backtest_length(50, 1.0):.1f} years")
+```
+
+In this simulation each configuration has its own noise series. Adding the same mean return to every series leaves PBO near 0.5 in both sets. The winner's deflated Sharpe ratio increases when the mean return rises.
+
+Section 4 of the [Quickstart](https://eslazarev.github.io/purged-cross-validation/quickstart/index.md) runs all three on one search.
+
+# Common mistakes
+
+Most leakage bugs in time-series validation are one of a handful of mistakes. Where purgedcv can catch one, the page shows the message it raises. Some it cannot catch, and those are listed too. All snippets share this setup:
+
+```
+import numpy as np
+import pandas as pd
+from purgedcv import PurgedGroupKFold, PurgedKFold, audit_splitter
+
+n = 200
+pred = pd.Series(pd.date_range("2024-01-01", periods=n, freq="D"))
+evalu = pred + pd.Timedelta(days=5)
+X = np.random.default_rng(0).standard_normal((n, 3))
+```
+
+## Label end times from calendar arithmetic
+
+`evaluation_times` must be the time the label is actually known. For a label that ends five trading rows later, `date + 5 business days` is wrong around holidays: starting on 28 March 2024, it gives 4 April, while the fifth London trading day after it is 8 April. Shift within each entity instead. `shift()` follows row order, not dates, so sort each entity's rows by time before shifting, then drop incomplete rows and sort the whole frame by time:
+
+```
+# London trading days: Good Friday (29 March) and Easter Monday (1 April) have no rows.
+days = pd.bdate_range("2024-03-25", "2024-04-12").drop(pd.to_datetime(["2024-03-29", "2024-04-01"]))
+prices = pd.DataFrame({"date": list(days) * 2, "asset": ["AAA"] * len(days) + ["BBB"] * len(days)})
+
+prices = prices.sort_values(["asset", "date"])
+prices["label_end"] = prices.groupby("asset")["date"].shift(-5)
+prices["calendar_end"] = prices["date"] + pd.offsets.BDay(5)  # the wrong way
+prices = prices.dropna().sort_values(["date", "asset"]).reset_index(drop=True)
+print(prices.loc[prices["date"] == "2024-03-28", ["date", "label_end", "calendar_end"]].iloc[0])
+# label_end is 2024-04-08, calendar_end is 2024-04-04
+```
+
+## Rows not sorted by time
+
+Splitters cut contiguous blocks, so `prediction_times` must be non-decreasing. A frame sorted by asset, then date, fails:
+
+```
+order = np.random.default_rng(1).permutation(n)
+try:
+    PurgedKFold(
+        n_splits=5,
+        prediction_times=pred.iloc[order].reset_index(drop=True),
+        evaluation_times=evalu.iloc[order].reset_index(drop=True),
+    )
+except ValueError as err:
+    print(err)  # prediction_times must be monotonic non-decreasing.
+```
+
+Sort by time first, and keep `X`, `y` and both time columns in that same order.
+
+## The label shifted the wrong way
+
+`shift(5)` looks five rows back. The resulting end times fall before the prediction times:
+
+```
+try:
+    PurgedKFold(n_splits=5, prediction_times=pred, evaluation_times=pred - pd.Timedelta(days=1))
+except ValueError as err:
+    print(err)  # evaluation_times falls before prediction_times at index 0 ...
+```
+
+Use `shift(-5)` for a forward label.
+
+## Grouping a date-sorted panel by asset
+
+Nothing warns you about this one. In a panel sorted by date, every asset spans the whole period. A test fold made of whole assets therefore covers every date, and purge removes all training rows:
+
+```
+days = pd.bdate_range("2024-01-01", periods=100)
+panel = pd.DataFrame([(d, a) for d in days for a in "ABCDE"], columns=["date", "asset"])
+panel["label_end"] = panel.groupby("asset")["date"].shift(-5)
+panel = panel.dropna().reset_index(drop=True)
+X_panel = np.zeros((len(panel), 1))
+
+by_asset = PurgedGroupKFold(
+    n_splits=5,
+    prediction_times=panel["date"],
+    evaluation_times=panel["label_end"],
+    groups=panel["asset"],
+)
+print(audit_splitter(by_asset, X_panel)[["fold", "final_train_size", "train_nonempty"]])
+```
+
+Every fold has `final_train_size` 0, and `cross_val_score` fails with "All the 5 fits failed". Group by the date instead. Run `audit_splitter` before a long search: it costs nothing and catches empty folds early.
+
+## Preprocessing fitted on all rows
+
+A scaler, imputer, or target encoder fitted before CV has seen the test rows. purgedcv cannot see this. Put every fitted step in a `Pipeline` so it is refitted inside each fold, and treat feature selection the same way.
+
+## Filtering X after building the splitter
+
+The splitter keeps the time columns it was given. Drop rows from `X` afterwards and the lengths no longer match:
+
+```
+cv = PurgedKFold(n_splits=5, prediction_times=pred, evaluation_times=evalu)
+try:
+    next(cv.split(X[:150]))
+except ValueError as err:
+    print(err)  # X length 150 does not match bound prediction_times length 200.
+```
+
+If filtering changes the row count, build a new splitter from the filtered times. Use `cv.with_times(pred, evalu)` to reuse the settings when the new time arrays have the original row count.
+
+## More than one embargo unit
+
+`embargo`, `embargo_observations` and `embargo_fraction` are alternatives:
+
+```
+try:
+    PurgedKFold(
+        n_splits=5, prediction_times=pred, evaluation_times=evalu,
+        embargo="2D", embargo_observations=3,
+    )
+except ValueError as err:
+    print(err)  # embargo, embargo_observations, and embargo_fraction are mutually exclusive ...
+```
+
+## A holdout whose labels start in training
+
+Cutting a final holdout by date is not enough when labels look forward. Rows just before the cut have labels that end inside the holdout. Drop training rows whose `evaluation_times` reach the holdout start.
+
+## Reporting the best score of a search as is
+
+Try 200 configurations with no edge at all and the best one will still look good. Report the deflated Sharpe ratio or PBO next to it. See [Choosing a splitter](https://eslazarev.github.io/purged-cross-validation/choosing-a-splitter/#after-a-search-pbo-dsr-and-minbtl).
+# API reference
+
+# API reference
+
+Choose a topic for signatures, parameters, and examples rendered from the source docstrings. New to the package? Start with the [Quickstart](https://eslazarev.github.io/purged-cross-validation/quickstart/index.md).
+
+| Topic                                                                                                           | What you will find                                 |
+| --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| [Splitters](https://eslazarev.github.io/purged-cross-validation/api/splitters/index.md)                         | Shared splitter parameters and concrete CV classes |
+| [Purge and embargo](https://eslazarev.github.io/purged-cross-validation/api/primitives/index.md)                | Row-level training-index filters                   |
+| [Backtest paths](https://eslazarev.github.io/purged-cross-validation/api/paths/index.md)                        | CPCV path reconstruction and return summaries      |
+| [Statistical metrics](https://eslazarev.github.io/purged-cross-validation/api/metrics/index.md)                 | PSR, DSR, track-record lengths, and trial counts   |
+| [Backtest overfitting and Optuna](https://eslazarev.github.io/purged-cross-validation/api/overfitting/index.md) | PBO results and optional search callbacks          |
+| [Diagnostics and exceptions](https://eslazarev.github.io/purged-cross-validation/api/diagnostics/index.md)      | Fold audits, leakage assertions, and exceptions    |
+| [Time inputs and utilities](https://eslazarev.github.io/purged-cross-validation/api/time/index.md)              | Input aliases, horizon parsing, and validation     |
+
+## Symbol index
+
+Old `/api/#purgedcv...` links open the matching topic when JavaScript is enabled. Without JavaScript, follow the symbol links below. The runtime package version is available as `purgedcv.__version__`.
+
+## Input type aliases
+
+- [`TimesLike`](https://eslazarev.github.io/purged-cross-validation/api/time/#purgedcv.TimesLike)
+- [`ArrayLike1D`](https://eslazarev.github.io/purged-cross-validation/api/time/#purgedcv.ArrayLike1D)
+- [`HorizonLike`](https://eslazarev.github.io/purged-cross-validation/api/time/#purgedcv.HorizonLike)
+
+## Splitters
+
+- [`BaseTemporalSplitter`](https://eslazarev.github.io/purged-cross-validation/api/splitters/#purgedcv.BaseTemporalSplitter)
+- [`WalkForwardSplit`](https://eslazarev.github.io/purged-cross-validation/api/splitters/#purgedcv.WalkForwardSplit)
+- [`PurgedKFold`](https://eslazarev.github.io/purged-cross-validation/api/splitters/#purgedcv.PurgedKFold)
+- [`PurgedGroupKFold`](https://eslazarev.github.io/purged-cross-validation/api/splitters/#purgedcv.PurgedGroupKFold)
+- [`CombinatorialPurgedCV`](https://eslazarev.github.io/purged-cross-validation/api/splitters/#purgedcv.CombinatorialPurgedCV)
+- [`CombinatoriallySymmetricCV`](https://eslazarev.github.io/purged-cross-validation/api/splitters/#purgedcv.CombinatoriallySymmetricCV)
+
+## Backtest paths
+
+- [`PathMetricFn`](https://eslazarev.github.io/purged-cross-validation/api/paths/#purgedcv.PathMetricFn)
+- [`reconstruct_paths`](https://eslazarev.github.io/purged-cross-validation/api/paths/#purgedcv.reconstruct_paths)
+- [`path_metrics`](https://eslazarev.github.io/purged-cross-validation/api/paths/#purgedcv.path_metrics)
+- [`default_backtest_metrics`](https://eslazarev.github.io/purged-cross-validation/api/paths/#purgedcv.default_backtest_metrics)
+
+## Row-level primitives
+
+- [`purge`](https://eslazarev.github.io/purged-cross-validation/api/primitives/#purgedcv.purge)
+- [`apply_embargo`](https://eslazarev.github.io/purged-cross-validation/api/primitives/#purgedcv.apply_embargo)
+
+## Time and horizon utilities
+
+- [`parse_horizon`](https://eslazarev.github.io/purged-cross-validation/api/time/#purgedcv.parse_horizon)
+- [`horizons_overlap`](https://eslazarev.github.io/purged-cross-validation/api/time/#purgedcv.horizons_overlap)
+- [`validate_times`](https://eslazarev.github.io/purged-cross-validation/api/time/#purgedcv.validate_times)
+
+## Statistical metrics
+
+- [`DSRDiagnostics`](https://eslazarev.github.io/purged-cross-validation/api/metrics/#purgedcv.DSRDiagnostics)
+- [`probabilistic_sharpe_ratio`](https://eslazarev.github.io/purged-cross-validation/api/metrics/#purgedcv.probabilistic_sharpe_ratio)
+- [`deflated_sharpe_ratio`](https://eslazarev.github.io/purged-cross-validation/api/metrics/#purgedcv.deflated_sharpe_ratio)
+- [`deflated_sharpe_ratio_full`](https://eslazarev.github.io/purged-cross-validation/api/metrics/#purgedcv.deflated_sharpe_ratio_full)
+- [`min_track_record_length`](https://eslazarev.github.io/purged-cross-validation/api/metrics/#purgedcv.min_track_record_length)
+- [`minimum_backtest_length`](https://eslazarev.github.io/purged-cross-validation/api/metrics/#purgedcv.minimum_backtest_length)
+- [`effective_n_trials`](https://eslazarev.github.io/purged-cross-validation/api/metrics/#purgedcv.effective_n_trials)
+
+## Backtest overfitting
+
+- [`PBOResult`](https://eslazarev.github.io/purged-cross-validation/api/overfitting/#purgedcv.PBOResult)
+- [`PerformanceMetric`](https://eslazarev.github.io/purged-cross-validation/api/overfitting/#purgedcv.PerformanceMetric)
+- [`probability_of_backtest_overfitting`](https://eslazarev.github.io/purged-cross-validation/api/overfitting/#purgedcv.probability_of_backtest_overfitting)
+
+## Optuna integration
+
+- [`optuna_integration.TrialSharpeRecorder`](https://eslazarev.github.io/purged-cross-validation/api/overfitting/#purgedcv.optuna_integration.TrialSharpeRecorder)
+
+## Diagnostics
+
+- [`audit_splitter`](https://eslazarev.github.io/purged-cross-validation/api/diagnostics/#purgedcv.audit_splitter)
+- [`diagnostics.compute_overlap_fraction`](https://eslazarev.github.io/purged-cross-validation/api/diagnostics/#purgedcv.diagnostics.compute_overlap_fraction)
+- [`diagnostics.assert_no_temporal_leakage`](https://eslazarev.github.io/purged-cross-validation/api/diagnostics/#purgedcv.diagnostics.assert_no_temporal_leakage)
+- [`diagnostics.assert_groups_disjoint`](https://eslazarev.github.io/purged-cross-validation/api/diagnostics/#purgedcv.diagnostics.assert_groups_disjoint)
+- [`diagnostics.assert_embargo_respected`](https://eslazarev.github.io/purged-cross-validation/api/diagnostics/#purgedcv.diagnostics.assert_embargo_respected)
+
+## Exceptions
+
+- [`TemporalCVError`](https://eslazarev.github.io/purged-cross-validation/api/diagnostics/#purgedcv.TemporalCVError)
+- [`TemporalLeakageError`](https://eslazarev.github.io/purged-cross-validation/api/diagnostics/#purgedcv.TemporalLeakageError)
+- [`EmbargoViolationError`](https://eslazarev.github.io/purged-cross-validation/api/diagnostics/#purgedcv.EmbargoViolationError)
+- [`GroupLeakageError`](https://eslazarev.github.io/purged-cross-validation/api/diagnostics/#purgedcv.GroupLeakageError)
+
+# Diagnostics and exceptions
+
+Inspect what a splitter removed and check temporal, group, and embargo constraints. Start with audit_splitter for a fold report. The assertion helpers below raise the documented exceptions when a constraint is violated.
+
+## Diagnostics
+
+## purgedcv.audit_splitter
+
+```
+audit_splitter(cv: BaseTemporalSplitter, X: NDArrayAny | DataFrame) -> pd.DataFrame
+```
+
+Return a non-raising, per-fold report for a temporal splitter.
+
+The report consumes the same candidate → purge → embargo → final pipeline as BaseTemporalSplitter.split; purge and embargo counts therefore come from the actual intermediate index arrays rather than being inferred from the final split. Sliding walk-forward truncation is implemented by the finalization stage and therefore appears in `rows_removed_by_finalization`. If a custom finalization hook introduces indices, `rows_added_by_finalization` reports them separately.
+
+`candidate_overlap_fraction` is the fraction of candidate training rows whose label horizons overlap the test horizons after applying the splitter's `purge_horizon` padding. For non-empty candidates it equals `rows_removed_by_purge / candidate_train_size`; empty candidates report zero. compute_overlap_fraction reproduces it only when given the same pre-purge candidate indices and purge horizon — indices returned by `cv.split()` are already final. `final_overlap_fraction` repeats the measure on final training rows and should be zero for a clean splitter.
+
+For the built-in splitters, `temporal_leakage_free` is structurally expected to be `True`: purge removes overlaps and later stages only remove rows. The column is primarily a regression guard for custom BaseTemporalSplitter subclasses whose finalization hook could accidentally reintroduce indices; it is not an independent validation algorithm. For an empty final train set it is vacuously `True`; inspect `train_nonempty` before treating a fold as usable. Leakage and group overlap are reported as values instead of raising; malformed inputs and splitter configuration errors still raise.
+
+Time columns are outer envelopes, not continuous windows. CPCV and interleaved group folds can contain several disjoint positional blocks, so train and test envelopes may overlap even when `final_overlap_fraction == 0`. `train_block_count` and `test_block_count` expose that layout; the counts refer to contiguous runs of positional indices.
+
+The audit requires the inherited BaseTemporalSplitter.split implementation. A subclass overriding `split()` is rejected because its returned folds may diverge from the auditable candidate → purge → embargo → finalization pipeline. Custom subclasses should use `_iter_test_indices`, `_candidate_train_idx`, and `_finalize_train_idx` instead.
+
+Parameters:
+
+| Name | Type                   | Description                                               | Default                                                                                                                        |
+| ---- | ---------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `cv` | `BaseTemporalSplitter` | A BaseTemporalSplitter instance with times already bound. | *required*                                                                                                                     |
+| `X`  | \`NDArrayAny           | DataFrame\`                                               | Feature matrix or other sized sample container. Its length must match the times bound to cv; feature values are not inspected. |
+
+Returns:
+
+| Type        | Description                                                            |
+| ----------- | ---------------------------------------------------------------------- |
+| `DataFrame` | A DataFrame with one row per fold. Columns contain the zero-based fold |
+| `DataFrame` | number; candidate, final, and test sizes; train non-emptiness; rows    |
+| `DataFrame` | removed at purge, embargo, and finalization; indices added by custom   |
+| `DataFrame` | finalization; candidate and final temporal-overlap fractions;          |
+| `DataFrame` | contiguous block counts; outer train/test time envelopes; and          |
+| `DataFrame` | groups_disjoint (None when no groups are bound).                       |
+
+Raises:
+
+| Type         | Description                                                                            |
+| ------------ | -------------------------------------------------------------------------------------- |
+| `TypeError`  | if cv is not a BaseTemporalSplitter or its class overrides BaseTemporalSplitter.split. |
+| `ValueError` | if X has the wrong length or the splitter cannot form its configured folds.            |
+
+Examples:
+
+```
+>>> import numpy as np
+>>> import pandas as pd
+>>> from purgedcv import PurgedKFold, audit_splitter
+>>> pred = pd.date_range("2024-01-01", periods=20, freq="D")
+>>> evalu = pred + pd.Timedelta(days=1)
+>>> cv = PurgedKFold(
+...     4, prediction_times=pred, evaluation_times=evalu,
+...     purge_horizon="1D", embargo_observations=2,
+... )
+>>> report = audit_splitter(cv, np.zeros((20, 1)))
+>>> report.shape[0]
+4
+>>> bool(report["final_overlap_fraction"].eq(0.0).all())
+True
+```
+
+## purgedcv.diagnostics.compute_overlap_fraction
+
+```
+compute_overlap_fraction(train_idx: NDArrayAny, test_idx: NDArrayAny, prediction_times: TimesLike, evaluation_times: TimesLike, *, purge_horizon: HorizonLike | None = None) -> float
+```
+
+Return the fraction of training rows whose half-open label horizon overlaps any test horizon, optionally padded by `purge_horizon`.
+
+Unlike assert_no_temporal_leakage, this does not raise when it finds leakage: it returns `0.0` for clean splits and `1.0` when every training row leaks. Malformed indices, times, and horizons still raise validation errors. Useful for logging splitter health metrics or for debugging a splitter that produces unexpected behavior.
+
+`purge_horizon` defaults to no padding. Reproducing an `audit_splitter` report's `candidate_overlap_fraction` also requires its pre-purge candidate indices; the indices yielded by `cv.split()` are final and instead reproduce `final_overlap_fraction`.
+
+Examples:
+
+```
+>>> import numpy as np
+>>> import pandas as pd
+>>> from purgedcv.diagnostics import compute_overlap_fraction
+>>> pred = pd.Series(pd.date_range("2024-01-01", periods=20, freq="D"))
+>>> evalu = pred + pd.Timedelta(days=1)
+>>> compute_overlap_fraction(np.arange(5), np.arange(10, 15), pred, evalu)
+0.0
+>>> compute_overlap_fraction(
+...     np.arange(10, 15), np.arange(10, 15), pred, evalu
+... )
+1.0
+```
+
+## purgedcv.diagnostics.assert_no_temporal_leakage
+
+```
+assert_no_temporal_leakage(train_idx: NDArrayAny, test_idx: NDArrayAny, prediction_times: TimesLike, evaluation_times: TimesLike, *, purge_horizon: HorizonLike | None = None) -> None
+```
+
+Raise TemporalLeakageError if any training row's label horizon overlaps any test label horizon, optionally padded on both sides by `purge_horizon`.
+
+Test horizons are checked as a union of half-open intervals, not as one convex hull. This matters for CPCV folds whose test groups are intentionally non-contiguous.
+
+Parameters:
+
+| Name               | Type          | Description                          | Default                                          |
+| ------------------ | ------------- | ------------------------------------ | ------------------------------------------------ |
+| `train_idx`        | `NDArrayAny`  | positional indices of training rows. | *required*                                       |
+| `test_idx`         | `NDArrayAny`  | positional indices of test rows.     | *required*                                       |
+| `prediction_times` | `TimesLike`   | prediction times for all rows.       | *required*                                       |
+| `evaluation_times` | `TimesLike`   | evaluation times for all rows.       | *required*                                       |
+| `purge_horizon`    | \`HorizonLike | None\`                               | optional padding (default: None ≡ zero padding). |
+
+Raises:
+
+| Type                   | Description                                                                             |
+| ---------------------- | --------------------------------------------------------------------------------------- |
+| `TemporalLeakageError` | with the offending training row index and the two overlapping intervals in the message. |
+
+Examples:
+
+```
+>>> import numpy as np
+>>> import pandas as pd
+>>> from purgedcv.diagnostics import assert_no_temporal_leakage
+>>> pred = pd.Series(pd.date_range("2024-01-01", periods=20, freq="D"))
+>>> evalu = pred + pd.Timedelta(days=1)
+>>> assert_no_temporal_leakage(np.arange(5), np.arange(10, 15), pred, evalu)
+```
+
+## purgedcv.diagnostics.assert_groups_disjoint
+
+```
+assert_groups_disjoint(train_idx: NDArrayAny, test_idx: NDArrayAny, groups: ArrayLike1D) -> None
+```
+
+Raise GroupLeakageError if any group identifier appears in both `train_idx` and `test_idx`.
+
+Used by group-aware splitters to verify that no entity (patient, asset, user, etc.) is represented in both training and test of the same fold. The error message names a representative overlapping group plus the total count of overlapping groups, so the caller can scope follow-up.
+
+Examples:
+
+```
+>>> import numpy as np
+>>> import pandas as pd
+>>> from purgedcv.diagnostics import assert_groups_disjoint
+>>> groups = pd.Series([0, 0, 1, 1, 2, 2])
+>>> assert_groups_disjoint(np.array([0, 1]), np.array([2, 3]), groups)
+```
+
+## purgedcv.diagnostics.assert_embargo_respected
+
+```
+assert_embargo_respected(train_idx: NDArrayAny, test_idx: NDArrayAny, prediction_times: TimesLike, evaluation_times: TimesLike, embargo: HorizonLike | None = None, *, embargo_observations: int | None = None, embargo_fraction: float | None = None) -> None
+```
+
+Raise EmbargoViolationError when an embargo is violated.
+
+The duration, observation-count, and fractional modes have the same mutually-exclusive semantics as purgedcv.apply_embargo. Exactly one mode must be supplied; omitting all three is treated as a configuration error rather than a successful audit.
+
+Embargo is asymmetric: rows before test boundaries are never flagged. Zero-width modes are identities.
+
+Examples:
+
+```
+>>> import numpy as np
+>>> import pandas as pd
+>>> from purgedcv.diagnostics import assert_embargo_respected
+>>> pred = pd.Series(pd.date_range("2024-01-01", periods=20, freq="D"))
+>>> evalu = pred + pd.Timedelta(days=1)
+>>> assert_embargo_respected(
+...     np.array([18]), np.arange(5, 10), pred, evalu, embargo="2D"
+... )
+```
+
+## Exceptions
+
+## purgedcv.TemporalCVError
+
+Bases: `ValueError`
+
+Base class for all purged-cross-validation errors.
+
+## purgedcv.TemporalLeakageError
+
+Bases: `TemporalCVError`
+
+Raised when a training row's label horizon overlaps the test horizon.
+
+## purgedcv.EmbargoViolationError
+
+Bases: `TemporalCVError`
+
+Raised when a training row falls inside the post-test embargo window.
+
+## purgedcv.GroupLeakageError
+
+Bases: `TemporalCVError`
+
+Raised when a group_id appears in both training and test of the same fold.
+
+# Statistical metrics
+
+Sharpe-based statistics consume return series. Keep per-observation and annualised units consistent, and count the model trials behind the reported result. See the [Quickstart](https://eslazarev.github.io/purged-cross-validation/quickstart/#deflated-sharpe-needs-a-return-series) for a runnable DSR example.
+
+## purgedcv.DSRDiagnostics
+
+```
+DSRDiagnostics(dsr: float, observed_sr: float, sr_star: float, expected_max_z: float, var_sharpe: float, n_trials: int, n_obs: int, skew: float, kurt: float)
+```
+
+Return type of deflated_sharpe_ratio_full.
+
+A frozen dataclass: read fields by attribute (`diag.dsr`), and call [`dataclasses.asdict`](https://docs.python.org/3/library/dataclasses.html#dataclasses.asdict) if you need a plain dict to serialise.
+
+Attributes:
+
+| Name             | Type    | Description                                                                                                                                                 |
+| ---------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dsr`            | `float` | The deflated Sharpe probability (identical to deflated_sharpe_ratio for the same inputs).                                                                   |
+| `observed_sr`    | `float` | Sample Sharpe ratio of returns (population standard deviation, ddof=0). In the same per-period units as var_sharpe must be; see deflated_sharpe_ratio_full. |
+| `sr_star`        | `float` | Deflated benchmark in Sharpe units, i.e. the expected maximum Sharpe of n_trials candidates under the null.                                                 |
+| `expected_max_z` | `float` | Standardized expected maximum (the bracket term); sr_star = sqrt(var_sharpe) * expected_max_z.                                                              |
+| `var_sharpe`     | `float` | The per-observation Sharpe variance used in the deflation (after any bars_per_year conversion), so that sr_star == sqrt(var_sharpe) * expected_max_z holds. |
+| `n_trials`       | `int`   | The n_trials passed in.                                                                                                                                     |
+| `n_obs`          | `int`   | Track record length (number of observations in returns).                                                                                                    |
+| `skew`           | `float` | Sample skew of returns.                                                                                                                                     |
+| `kurt`           | `float` | Sample kurtosis of returns (NOT excess).                                                                                                                    |
+
+## purgedcv.probabilistic_sharpe_ratio
+
+```
+probabilistic_sharpe_ratio(returns: NDArrayAny, benchmark_skill: float) -> float
+```
+
+Probability that the true Sharpe ratio exceeds `benchmark_skill`.
+
+Formula (Bailey & Lopez de Prado 2012, Eq. 7):
+
+\[ \\text{PSR}(\\text{SR}^\\ast) = \\Phi!\\left( \\frac{(\\widehat{\\text{SR}} - \\text{SR}^\\ast)\\sqrt{n - 1}} {\\sqrt{1 - \\widehat{\\gamma}\_3,\\widehat{\\text{SR}}
+
+- \\frac{\\widehat{\\gamma}\_4 - 1}{4},\\widehat{\\text{SR}}^{,2}}} \\right) \]
+
+where (\\widehat{\\gamma}\_3) is sample skew, (\\widehat{\\gamma}\_4) is sample kurtosis (NOT excess kurtosis), and (\\Phi) is the standard normal CDF.
+
+Parameters:
+
+| Name              | Type         | Description                                                                                        | Default    |
+| ----------------- | ------------ | -------------------------------------------------------------------------------------------------- | ---------- |
+| `returns`         | `NDArrayAny` | 1-D array of returns, length >= 2, finite values, non-zero variance.                               | *required* |
+| `benchmark_skill` | `float`      | The Sharpe-ratio threshold to test against. Use 0 for "is this strategy better than holding cash." | *required* |
+
+Returns:
+
+| Type    | Description                   |
+| ------- | ----------------------------- |
+| `float` | Scalar probability in [0, 1]. |
+
+Raises:
+
+| Type         | Description                                         |
+| ------------ | --------------------------------------------------- |
+| `ValueError` | on length < 2, non-finite values, or zero variance. |
+
+Examples:
+
+```
+>>> import numpy as np
+>>> from purgedcv import probabilistic_sharpe_ratio
+>>> rng = np.random.default_rng(0)
+>>> returns = rng.normal(0.001, 0.01, 252)
+>>> psr = probabilistic_sharpe_ratio(returns, benchmark_skill=0.0)
+>>> 0.0 <= psr <= 1.0
+True
+```
+
+## purgedcv.deflated_sharpe_ratio
+
+```
+deflated_sharpe_ratio(returns: NDArrayAny, n_trials: int, var_sharpe: float, *, bars_per_year: int | None = None) -> float
+```
+
+Probability that the true Sharpe ratio exceeds the deflated benchmark that accounts for `n_trials` independent hyperparameter searches under the null.
+
+Formula (Bailey & Lopez de Prado 2014):
+
+\[ \\text{SR}^\\ast\_{n} = \\sqrt{V[\\text{SR}]} \\left\[ (1 - \\gamma) \\Phi^{-1}!\\left(1 - \\frac{1}{n\_{\\text{trials}}}\\right)
+
+- \\gamma \\Phi^{-1}!\\left(1 - \\frac{1}{n\_{\\text{trials}} \\cdot e}\\right) \\right\] \]
+
+where (\\gamma \\approx 0.5772) is the Euler-Mascheroni constant. DSR is then probabilistic_sharpe_ratio evaluated at the deflated benchmark (\\text{SR}^\\ast_n).
+
+Parameters:
+
+| Name            | Type         | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Default                                                                                                                                                                                                                                                |
+| --------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `returns`       | `NDArrayAny` | 1-D array of returns (passed through to PSR).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | *required*                                                                                                                                                                                                                                             |
+| `n_trials`      | `int`        | Number of independent hyperparameter searches the user ran before reporting this strategy's Sharpe. Must be >= 1. With n_trials == 1 there is no correction to apply and DSR reduces to probabilistic_sharpe_ratio(returns, 0.0).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | *required*                                                                                                                                                                                                                                             |
+| `var_sharpe`    | `float`      | Estimated variance of Sharpe ratios across the n_trials candidates. Caller supplies; we do not estimate it because that would require knowing the distribution of submitted strategies, which is private to the caller. purgedcv.optuna_integration.TrialSharpeRecorder produces it directly from an Optuna study. UNITS: var_sharpe must be in the same Sharpe units as the per-observation Sharpe of returns (DSR is intrinsically per-observation). If your trial Sharpes were annualised, pass bars_per_year and the conversion is done for you; otherwise var_sharpe is taken as already per-observation. Note that path_metrics annualises its Sharpe when given bars_per_year, so a var taken from its output is annualised: pass the same bars_per_year here. | *required*                                                                                                                                                                                                                                             |
+| `bars_per_year` | \`int        | None\`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | If given, var_sharpe is interpreted as an annualised Sharpe variance and converted to per-observation (var_sharpe / bars_per_year) before deflation. None (default) treats var_sharpe as already per-observation and leaves prior behaviour unchanged. |
+
+Returns:
+
+| Type    | Description                   |
+| ------- | ----------------------------- |
+| `float` | Scalar probability in [0, 1]. |
+
+Raises:
+
+| Type         | Description                                                                         |
+| ------------ | ----------------------------------------------------------------------------------- |
+| `TypeError`  | if n_trials is not an integer.                                                      |
+| `ValueError` | on invalid n_trials, non-finite/negative var_sharpe, or non-positive bars_per_year. |
+
+Examples:
+
+```
+>>> import numpy as np
+>>> from purgedcv import deflated_sharpe_ratio
+>>> rng = np.random.default_rng(0)
+>>> returns = rng.normal(0.001, 0.01, 252)
+>>> dsr = deflated_sharpe_ratio(returns, n_trials=50, var_sharpe=0.01**2)
+>>> 0.0 <= dsr <= 1.0
+True
+>>> # Annualised trial-Sharpe variance: pass bars_per_year to convert.
+>>> annual = deflated_sharpe_ratio(returns, 50, 0.5**2, bars_per_year=252)
+>>> per_bar = deflated_sharpe_ratio(returns, 50, 0.5**2 / 252)
+>>> abs(annual - per_bar) < 1e-12
+True
+```
+
+## purgedcv.deflated_sharpe_ratio_full
+
+```
+deflated_sharpe_ratio_full(returns: NDArrayAny, n_trials: int, var_sharpe: float, *, bars_per_year: int | None = None) -> DSRDiagnostics
+```
+
+Like deflated_sharpe_ratio but return the intermediate quantities alongside the probability.
+
+When DSR is near 0 the scalar form does not tell you *why*: was the deflated benchmark high because `var_sharpe` was large, because `n_trials` was large, or was the observed Sharpe simply low? This function returns all of those so the deflation can be inspected.
+
+Parameters:
+
+| Name            | Type         | Description                                                                                                                                                            | Default                                                                                                                                    |
+| --------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `returns`       | `NDArrayAny` | 1-D array of returns.                                                                                                                                                  | *required*                                                                                                                                 |
+| `n_trials`      | `int`        | Number of independent searches (>= 1).                                                                                                                                 | *required*                                                                                                                                 |
+| `var_sharpe`    | `float`      | Variance of Sharpe ratios across the candidates. Per observation by default; pass bars_per_year if it is annualised (see deflated_sharpe_ratio for the unit contract). | *required*                                                                                                                                 |
+| `bars_per_year` | \`int        | None\`                                                                                                                                                                 | If given, var_sharpe is annualised and converted to per-observation before deflation. None (default) treats it as already per-observation. |
+
+Returns:
+
+| Type             | Description                                                    |
+| ---------------- | -------------------------------------------------------------- |
+| `DSRDiagnostics` | A DSRDiagnostics (frozen dataclass; read fields by             |
+| `DSRDiagnostics` | attribute, e.g. diag.dsr, diag.sr_star). dsr equals            |
+| `DSRDiagnostics` | deflated_sharpe_ratio for the same arguments. The              |
+| `DSRDiagnostics` | var_sharpe field holds the per-observation value actually used |
+| `DSRDiagnostics` | (after any bars_per_year conversion), so                       |
+| `DSRDiagnostics` | sr_star == sqrt(var_sharpe) * expected_max_z always holds.     |
+
+Raises:
+
+| Type         | Description                                                                                                      |
+| ------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `TypeError`  | if n_trials is not an integer.                                                                                   |
+| `ValueError` | on invalid n_trials, non-finite/negative var_sharpe, non-positive bars_per_year, or a degenerate returns series. |
+
+Examples:
+
+```
+>>> import numpy as np
+>>> from purgedcv import deflated_sharpe_ratio, deflated_sharpe_ratio_full
+>>> rng = np.random.default_rng(0)
+>>> returns = rng.normal(0.001, 0.01, 252)
+>>> diag = deflated_sharpe_ratio_full(returns, n_trials=50, var_sharpe=0.01**2)
+>>> abs(diag.dsr - deflated_sharpe_ratio(returns, 50, 0.01**2)) < 1e-12
+True
+>>> diag.n_obs
+252
+>>> diag.sr_star > 0
+True
+```
+
+## purgedcv.min_track_record_length
+
+```
+min_track_record_length(observed_sharpe: float, target_sharpe: float, alpha: float, skew: float, kurtosis: float) -> float
+```
+
+Minimum sample size such that PSR(target_sharpe) >= 1 - alpha.
+
+Inverts the probabilistic_sharpe_ratio formula for `n`:
+
+\[ n^\\ast = 1 + \\left\\lceil \\left(\\frac{\\Phi^{-1}(1 - \\alpha) \\cdot \\sqrt{1 - \\gamma_3 \\widehat{\\text{SR}}
+
+- \\frac{\\gamma_4 - 1}{4} \\widehat{\\text{SR}}^2}} {\\widehat{\\text{SR}} - \\text{SR}^\\ast} \\right)^2 \\right\\rceil \]
+
+Bailey & Lopez de Prado (2012, Eq. 11).
+
+Parameters:
+
+| Name              | Type    | Description                                              | Default    |
+| ----------------- | ------- | -------------------------------------------------------- | ---------- |
+| `observed_sharpe` | `float` | The sample Sharpe ratio you actually observed.           | *required* |
+| `target_sharpe`   | `float` | The benchmark you want to beat with confidence.          | *required* |
+| `alpha`           | `float` | Significance level in (0, 1). PSR must meet 1 - alpha.   | *required* |
+| `skew`            | `float` | Sample skew of the return distribution.                  | *required* |
+| `kurtosis`        | `float` | Sample kurtosis (NOT excess) of the return distribution. | *required* |
+
+Returns:
+
+| Name    | Type    | Description                                                  |
+| ------- | ------- | ------------------------------------------------------------ |
+|         | `float` | The minimum number of observations, as a float. When         |
+|         | `float` | observed_sharpe \<= target_sharpe no finite track record can |
+|         | `float` | establish the gap, so the answer is math.inf rather than an  |
+| `error` | `float` | "no length is long enough" is a well-defined result. Wrap    |
+|         | `float` | in int(...) for a count when the value is finite.            |
+
+Raises:
+
+| Type         | Description                                                                                                                         |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `ValueError` | if any scalar input is non-finite, if alpha not in (0, 1), or if the higher moments are too extreme for the Gaussian approximation. |
+
+Examples:
+
+```
+>>> import math
+>>> from purgedcv import min_track_record_length
+>>> n = min_track_record_length(
+...     observed_sharpe=0.5, target_sharpe=0.2,
+...     alpha=0.05, skew=0.0, kurtosis=3.0,
+... )
+>>> n > 0
+True
+>>> # No track record proves a Sharpe you have not actually beaten:
+>>> math.isinf(min_track_record_length(0.1, 0.2, 0.05, 0.0, 3.0))
+True
+```
+
+## purgedcv.minimum_backtest_length
+
+```
+minimum_backtest_length(n_trials: int | integer[Any], target_sharpe: float = 1.0) -> float
+```
+
+Minimum backtest length, in years, below which a high in-sample Sharpe is not evidence of skill once `n_trials` configurations were tried.
+
+Run `n_trials` independent backtests on a strategy with no real edge (true Sharpe 0) and the best of them shows a positive Sharpe purely by chance. The shorter the backtest, the larger that chance maximum. This returns the length at which the expected maximum *annualised* Sharpe across `n_trials` trials under the null equals `target_sharpe`: a reported annualised Sharpe of `target_sharpe` over a shorter history is within what selection alone would produce, so it is not yet evidence of skill.
+
+Inverts the Bailey-Lopez de Prado expected-maximum approximation for the length `y` in years:
+
+\[ \\text{MinBTL} = \\left( \\frac{(1 - \\gamma),\\Phi^{-1}!\\left(1 - \\frac{1}{n\_{\\text{trials}}}\\right)
+
+- \\gamma,\\Phi^{-1}!\\left(1 - \\frac{1}{n\_{\\text{trials}} \\cdot e}\\right)} {\\text{SR}^\\ast} \\right)^2 \]
+
+where (\\gamma) is the Euler-Mascheroni constant and (\\text{SR}^\\ast) is `target_sharpe`. The numerator is the same bracket term that deflates the Sharpe in deflated_sharpe_ratio; MinBTL is its inverse, solving for length instead of for a probability.
+
+Bailey, Borwein, Lopez de Prado & Zhu (2014), "Pseudo-mathematics and financial charlatanism", Notices of the AMS 61(5). AFML Chapter 11.
+
+Parameters:
+
+| Name            | Type    | Description                                                                                  | Default                                                   |
+| --------------- | ------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `n_trials`      | \`int   | integer[Any]\`                                                                               | Number of independent configurations tried. Integer >= 1. |
+| `target_sharpe` | `float` | The annualised Sharpe threshold to clear. Must be a positive finite number. Defaults to 1.0. | `1.0`                                                     |
+
+Returns:
+
+| Type    | Description                                                         |
+| ------- | ------------------------------------------------------------------- |
+| `float` | The minimum backtest length in years, as a float. Multiply by       |
+| `float` | the number of observations per year for a length in observations. A |
+| `float` | single trial (n_trials == 1) involves no selection, so the bound    |
+| `float` | is 0.0.                                                             |
+
+Raises:
+
+| Type         | Description                                                       |
+| ------------ | ----------------------------------------------------------------- |
+| `TypeError`  | if n_trials is not an integer.                                    |
+| `ValueError` | if n_trials < 1 or target_sharpe is not a positive finite number. |
+
+Examples:
+
+```
+>>> from purgedcv import minimum_backtest_length
+>>> # Trying 10 configs, an annualised Sharpe of 1 is not evidence of
+>>> # skill until about 2.5 years of backtest:
+>>> round(minimum_backtest_length(10, target_sharpe=1.0), 1)
+2.5
+>>> # More trials demand a longer backtest for the same Sharpe:
+>>> minimum_backtest_length(100) > minimum_backtest_length(10)
+True
+>>> minimum_backtest_length(1)  # a single trial: no selection
+0.0
+```
+
+## purgedcv.effective_n_trials
+
+```
+effective_n_trials(trial_sharpes: NDArrayAny, method: str = 'autocorr') -> int
+```
+
+Estimate the number of *independent* trials behind a correlated search.
+
+deflated_sharpe_ratio assumes the `n_trials` candidates were drawn independently. Sequential samplers (Optuna's TPE, CMA-ES) draw each trial conditioned on the previous ones, so the trials are autocorrelated and the raw count overstates how many independent bets were really placed. Feeding the raw count inflates the deflated benchmark and makes DSR needlessly conservative (often numerically zero). This returns a smaller effective count to pass to deflated_sharpe_ratio instead.
+
+The estimate is the run length divided by the integrated autocorrelation time of the trial-performance series: `n_eff = n / (1 + 2 * sum_k rho_k)`, summing the autocorrelations `rho_k` until the first non-positive lag (the initial-positive-sequence truncation, Geyer 1992). It is a **heuristic**: it depends on the truncation rule and assumes the trial order reflects the sampler's dependence, so treat the result as an order-of-magnitude correction, not an exact figure.
+
+Parameters:
+
+| Name            | Type         | Description                                                                                                    | Default      |
+| --------------- | ------------ | -------------------------------------------------------------------------------------------------------------- | ------------ |
+| `trial_sharpes` | `NDArrayAny` | 1-D array of per-trial performance values (Sharpe or objective), in the order the trials were run. All finite. | *required*   |
+| `method`        | `str`        | Estimator to use. Only "autocorr" is implemented.                                                              | `'autocorr'` |
+
+Returns:
+
+| Type  | Description                                                        |
+| ----- | ------------------------------------------------------------------ |
+| `int` | Effective trial count, an integer in [1, n]. A near-independent    |
+| `int` | series returns close to n; a strongly autocorrelated one returns   |
+| `int` | far fewer. A constant series returns 1 (every trial was the same). |
+| `int` | Fewer than 3 trials returns the raw count (too few to estimate).   |
+
+Raises:
+
+| Type         | Description                                                            |
+| ------------ | ---------------------------------------------------------------------- |
+| `ValueError` | on an unknown method, an empty or non-1-D array, or non-finite values. |
+
+Examples:
+
+```
+>>> import numpy as np
+>>> from purgedcv import effective_n_trials
+>>> rng = np.random.default_rng(0)
+>>> indep = rng.standard_normal(400)            # independent trials
+>>> drift = np.cumsum(rng.standard_normal(400))  # strongly autocorrelated
+>>> n_indep = effective_n_trials(indep)
+>>> n_drift = effective_n_trials(drift)
+>>> 1 <= n_drift < n_indep <= 400
+True
+```
+
+# Backtest overfitting and Optuna
+
+Estimate selection overfitting with PBO, or record a search for the [deflated-Sharpe calculation](https://eslazarev.github.io/purged-cross-validation/api/metrics/#purgedcv.deflated_sharpe_ratio). The Optuna integration is optional; install `purgedcv[optuna]` to run an Optuna study.
+
+## Backtest overfitting
+
+## purgedcv.PBOResult
+
+```
+PBOResult(pbo: float, logits: NDArrayAny, slope: float, is_oos_performance: NDArrayAny, n_combos: int)
+```
+
+Return type of probability_of_backtest_overfitting.
+
+A frozen dataclass: read fields by attribute (`result.pbo`), and call [`dataclasses.asdict`](https://docs.python.org/3/library/dataclasses.html#dataclasses.asdict) if you need a plain dict to serialise.
+
+Attributes:
+
+| Name                 | Type         | Description                                                                                                                                                                                                                                                                                                                                                                                        |
+| -------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pbo`                | `float`      | Probability of backtest overfitting in [0, 1]. The fraction of CSCV combinations whose in-sample-best configuration ranked below the OOS median (equivalently, logit < 0). Read it as 0.0 = selection never overfits, 0.5 = selection is no better than chance, 1.0 = the in-sample best is always an out-of-sample loser. Anything materially above 0.5 means the search is mostly fitting noise. |
+| `logits`             | `NDArrayAny` | Per-combination logit of the OOS relative rank of the in-sample-best configuration. Negative values are the overfit cases; the distribution's mass below 0 is pbo.                                                                                                                                                                                                                                 |
+| `slope`              | `float`      | OLS slope of OOS performance on IS performance across the combinations (for the IS-best configuration). Direction is the signal: > 0 means in-sample strength carries over (no overfit), ~ 0 means the link is random, and < 0 means in-sample strength predicts out-of-sample weakness (severe overfit). A positive slope below 1 still indicates some decay.                                     |
+| `is_oos_performance` | `NDArrayAny` | (n_combos, 2) array; column 0 is the IS performance of the IS-best configuration, column 1 its OOS performance, one row per combination.                                                                                                                                                                                                                                                           |
+| `n_combos`           | `int`        | Number of CSCV combinations scored, C(n_splits, n_splits // 2) minus any folds dropped for an empty IS set.                                                                                                                                                                                                                                                                                        |
+
+## purgedcv.PerformanceMetric
+
+```
+PerformanceMetric = Callable[[NDArrayAny], float]
+```
+
+A configuration-performance metric: maps a 1-D return slice to a scalar where larger is better.
+
+Pass this callback as `metric` to probability_of_backtest_overfitting to score and rank candidate configurations. The default is a Sharpe ratio computed as mean return divided by sample standard deviation. Negate a loss if smaller values would otherwise mean better performance.
+
+## purgedcv.probability_of_backtest_overfitting
+
+```
+probability_of_backtest_overfitting(returns: NDArrayAny, n_splits: int = 16, *, metric: PerformanceMetric = sharpe, prediction_times: TimesLike | None = None, evaluation_times: TimesLike | None = None, purge_horizon: HorizonLike | None = None, embargo: HorizonLike | None = None, embargo_observations: int | None = None, embargo_fraction: float | None = None) -> PBOResult
+```
+
+Estimate the Probability of Backtest Overfitting (PBO) via CSCV.
+
+Given the per-period returns of `n_configs` candidate configurations, PBO is the probability that the configuration selected as best in-sample performs below the median out-of-sample. The estimate is the relative frequency of that event across all CSCV combinations.
+
+Parameters:
+
+| Name                   | Type                | Description                                                                                                                                                                                                | Default                                                                                                                                   |
+| ---------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `returns`              | `NDArrayAny`        | (n_configs, n_obs) array; returns[j] is the per- period return series of configuration j over a shared time axis. At least 2 configurations and n_obs >= n_splits are required; all values must be finite. | *required*                                                                                                                                |
+| `n_splits`             | `int`               | Number of contiguous blocks the time axis is cut into (S in CSCV). Must be even and >= 2; the number of combinations is C(n_splits, n_splits // 2). The standard choice is 16.                             | `16`                                                                                                                                      |
+| `metric`               | `PerformanceMetric` | Performance metric mapping a 1-D return slice to a scalar (larger is better). Defaults to sharpe.                                                                                                          | `sharpe`                                                                                                                                  |
+| `prediction_times`     | \`TimesLike         | None\`                                                                                                                                                                                                     | Optional per-period prediction times. Supply with evaluation_times to enable purge/embargo at IS/OOS boundaries. Length must equal n_obs. |
+| `evaluation_times`     | \`TimesLike         | None\`                                                                                                                                                                                                     | Optional per-period evaluation times; see prediction_times.                                                                               |
+| `purge_horizon`        | \`HorizonLike       | None\`                                                                                                                                                                                                     | Optional purge horizon (requires the time series).                                                                                        |
+| `embargo`              | \`HorizonLike       | None\`                                                                                                                                                                                                     | Optional embargo horizon (requires the time series).                                                                                      |
+| `embargo_observations` | \`int               | None\`                                                                                                                                                                                                     | Optional number of row positions to embargo after each OOS block (requires the time series).                                              |
+| `embargo_fraction`     | \`float             | None\`                                                                                                                                                                                                     | Optional fraction of rows to embargo after each OOS block (requires the time series).                                                     |
+
+Returns:
+
+| Type        | Description                                              |
+| ----------- | -------------------------------------------------------- |
+| `PBOResult` | A PBOResult (frozen dataclass; read fields by attribute, |
+| `PBOResult` | e.g. result.pbo, result.slope).                          |
+
+Raises:
+
+| Type         | Description                                                                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ValueError` | on a malformed returns matrix, an odd or too-small n_splits, a time series whose length disagrees with n_obs, or purge/embargo requested without times. |
+
+Examples:
+
+```
+>>> import numpy as np
+>>> from purgedcv import probability_of_backtest_overfitting
+>>> rng = np.random.default_rng(0)
+>>> returns = rng.standard_normal((10, 240))  # 10 configs, pure noise
+>>> result = probability_of_backtest_overfitting(returns, n_splits=8)
+>>> 0.0 <= result.pbo <= 1.0
+True
+>>> result.n_combos
+70
+```
+
+## Optuna integration
+
+## purgedcv.optuna_integration.TrialSharpeRecorder
+
+```
+TrialSharpeRecorder(attr: str = 'sharpe')
+```
+
+Optuna study callback that collects per-trial Sharpe ratios.
+
+Pass an instance as a callback to `study.optimize` and store each trial's Sharpe in a user attribute (default key `"sharpe"`); the recorder accumulates them and reports the variance for deflated_sharpe_ratio. If a trial has no such user attribute, the recorder falls back to that trial's objective `value`. Non-finite and missing values are ignored.
+
+Parameters:
+
+| Name   | Type  | Description                                                                            | Default    |
+| ------ | ----- | -------------------------------------------------------------------------------------- | ---------- |
+| `attr` | `str` | The trial.user_attrs key under which the Sharpe ratio is stored. Defaults to "sharpe". | `'sharpe'` |
+
+Examples:
+
+```
+>>> from types import SimpleNamespace
+>>> from purgedcv.optuna_integration import TrialSharpeRecorder
+>>> recorder = TrialSharpeRecorder()
+>>> # Optuna calls the recorder with (study, frozen_trial) per trial;
+>>> # SimpleNamespace stands in for the trial here.
+>>> for s in (1.2, 0.8, 1.5):
+...     recorder(study=None, trial=SimpleNamespace(value=s, user_attrs={"sharpe": s}))
+>>> recorder.n_trials()
+3
+>>> round(recorder.var_sharpe(), 4)
+0.1233
+```
+
+Usage with a real study::
+
+```
+recorder = TrialSharpeRecorder()
+study.optimize(objective, n_trials=300, callbacks=[recorder])
+dsr = deflated_sharpe_ratio(
+    best_returns, n_trials=recorder.n_trials(), var_sharpe=recorder.var_sharpe()
+)
+```
+
+### __call__
+
+```
+__call__(study: object, trial: _TrialLike) -> None
+```
+
+Record one trial's Sharpe ratio. Matches the Optuna callback signature.
+
+Missing, `None`, non-numeric, and non-finite values are skipped rather than raised: a callback that throws would abort the whole `study.optimize` run over a single malformed trial.
+
+### sharpes
+
+```
+sharpes() -> NDArrayAny
+```
+
+The recorded Sharpe ratios, in trial order, as a 1-D array.
+
+### n_trials
+
+```
+n_trials() -> int
+```
+
+Number of trials with a usable (finite) Sharpe ratio recorded.
+
+### n_effective
+
+```
+n_effective(method: str = 'autocorr') -> int
+```
+
+Effective number of *independent* trials, for correlated samplers.
+
+TPE and CMA-ES draw each trial conditioned on the previous ones, so the raw trial count overstates the independent search effort and makes deflated_sharpe_ratio overly conservative. This applies effective_n_trials to the recorded Sharpe series; pass the result as `n_trials` to deflate more realistically. Returns 0 when nothing has been recorded yet. See effective_n_trials for the heuristic's caveats.
+
+### var_sharpe
+
+```
+var_sharpe(ddof: int = 1) -> float
+```
+
+Variance of the recorded Sharpe ratios, for `deflated_sharpe_ratio`.
+
+Returns `nan` until more than `ddof` trials have been recorded.
+
+UNITS: the variance is in the units of whatever Sharpe you stored per trial. deflated_sharpe_ratio compares against the per-period Sharpe of its `returns` argument, so record a per-period Sharpe in each trial (the same convention as the `returns` you will later deflate). Do that and the recorder feeds `deflated_sharpe_ratio` directly, with no unit conversion.
+
+# Backtest paths
+
+Reconstruct CPCV predictions and summarise return paths. Predictions are not returns. Define the strategy and its costs before applying return metrics. See [splitters](https://eslazarev.github.io/purged-cross-validation/api/splitters/#purgedcv.CombinatorialPurgedCV) for CPCV and [statistical metrics](https://eslazarev.github.io/purged-cross-validation/api/metrics/index.md) for Sharpe inference.
+
+## purgedcv.PathMetricFn
+
+```
+PathMetricFn = Callable[[NDArrayAny], Mapping[str, float]]
+```
+
+A path metric: maps one path's 1-D return series to a name -> value mapping.
+
+Pass this callback as `metric_fn` to path_metrics. Each mapping key becomes a column in the result. The default callback is default_backtest_metrics; supply your own to choose different statistics or a different return convention.
+
+## purgedcv.reconstruct_paths
+
+```
+reconstruct_paths(fold_predictions: Sequence[NDArrayAny], fold_test_indices: Sequence[NDArrayAny], n_splits: int, n_test_groups: int, n_samples: int) -> NDArrayAny
+```
+
+Assemble Combinatorial Purged CV fold predictions into backtest paths.
+
+Given the predictions and test indices for all C(N, K) folds produced by CombinatorialPurgedCV, returns a `(n_paths, n_samples)` array where each row is a complete time-ordered out-of-sample prediction sequence built from a different combination of the folds.
+
+`n_paths = C(n_splits - 1, n_test_groups - 1)`. Each sample is predicted in every path (no missing entries). The assignment of fold to path for each group is the canonical greedy positional rule: for group `g`, the k-th fold (in fold-iteration order) that contains `g` as a test group contributes `g`'s predictions to path k.
+
+NaN predictions in any fold propagate only to the paths that use that fold for the affected group(s).
+
+Numeric (including boolean) predictions give a float array. If any fold holds non-numeric values, such as string class labels, the result is an object array that keeps those values as they are, with NaN wherever a fold's predictions were NaN.
+
+Parameters:
+
+| Name                | Type                   | Description                                                                                                                                     | Default    |
+| ------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `fold_predictions`  | `Sequence[NDArrayAny]` | One array per fold; fold_predictions[f] is the prediction values for the rows in fold_test_indices[f], in the same order.                       | *required* |
+| `fold_test_indices` | `Sequence[NDArrayAny]` | One array per fold; the per-fold test_idx as yielded by CombinatorialPurgedCV.\_iter_test_indices. Used here to recover the group block layout. | *required* |
+| `n_splits`          | `int`                  | Number of CPCV group blocks.                                                                                                                    | *required* |
+| `n_test_groups`     | `int`                  | Number of test groups per fold.                                                                                                                 | *required* |
+| `n_samples`         | `int`                  | Total number of samples in the dataset.                                                                                                         | *required* |
+
+Returns:
+
+| Type         | Description                                                  |
+| ------------ | ------------------------------------------------------------ |
+| `NDArrayAny` | (n_paths, n_samples) array of predictions, of dtype float or |
+| `NDArrayAny` | object as described above.                                   |
+
+Raises:
+
+| Type         | Description                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------------- |
+| `ValueError` | on fold count or fold-prediction length mismatch, or when a fold's predictions are not one-dimensional. |
+
+Examples:
+
+```
+>>> import numpy as np
+>>> from purgedcv import reconstruct_paths
+>>> # Synthetic 4-fold output: 4 samples per fold's test set,
+>>> # predictions equal to the fold index.
+>>> fold_test = [
+...     np.array([0, 1, 2, 3, 4, 5, 6, 7]),     # combo (0, 1)
+...     np.array([0, 1, 2, 3, 8, 9, 10, 11]),   # combo (0, 2)
+...     np.array([0, 1, 2, 3, 12, 13, 14, 15]), # combo (0, 3)
+...     np.array([4, 5, 6, 7, 8, 9, 10, 11]),   # combo (1, 2)
+...     np.array([4, 5, 6, 7, 12, 13, 14, 15]), # combo (1, 3)
+...     np.array([8, 9, 10, 11, 12, 13, 14, 15]), # combo (2, 3)
+... ]
+>>> fold_preds = [
+...     np.full(len(ti), float(f)) for f, ti in enumerate(fold_test)
+... ]
+>>> paths = reconstruct_paths(fold_preds, fold_test, 4, 2, 16)
+>>> paths.shape
+(3, 16)
+```
+
+## purgedcv.path_metrics
+
+```
+path_metrics(paths: NDArrayAny, metric_fn: PathMetricFn | None = None, *, bars_per_year: int | None = None) -> pd.DataFrame
+```
+
+Reduce an `(n_paths, n_samples)` matrix to per-path metrics.
+
+Applies `metric_fn` to each row and stacks the results into a DataFrame with one row per path and one column per metric.
+
+Parameters:
+
+| Name            | Type           | Description                                                                                                                                            | Default                                                                                                                                                        |
+| --------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paths`         | `NDArrayAny`   | (n_paths, n_samples) array, as returned by reconstruct_paths or CombinatorialPurgedCV.backtest_paths. Each row is one path's per-period return series. | *required*                                                                                                                                                     |
+| `metric_fn`     | \`PathMetricFn | None\`                                                                                                                                                 | Maps a 1-D path to a name -> value mapping. Defaults to default_backtest_metrics. A custom function lets you choose your own statistics and return convention. |
+| `bars_per_year` | \`int          | None\`                                                                                                                                                 | Forwarded to default_backtest_metrics for annualisation. Ignored when a custom metric_fn is given (bind any such option into the function yourself).           |
+
+Returns:
+
+| Type        | Description                                                      |
+| ----------- | ---------------------------------------------------------------- |
+| `DataFrame` | DataFrame indexed 0 .. n_paths - 1 (index name "path") with      |
+| `DataFrame` | one column per metric. With the default metric_fn the            |
+| `DataFrame` | max_drawdown column is a positive magnitude (0.30 = a 30%        |
+| `DataFrame` | drawdown), so the worst path is df["max_drawdown"].idxmax(), not |
+| `DataFrame` | idxmin(); see default_backtest_metrics.                          |
+
+Raises:
+
+| Type         | Description          |
+| ------------ | -------------------- |
+| `ValueError` | if paths is not 2-D. |
+
+Examples:
+
+```
+>>> import numpy as np
+>>> from purgedcv import path_metrics
+>>> paths = np.array([[0.01, -0.02, 0.03, 0.0], [0.0, 0.01, 0.01, 0.01]])
+>>> df = path_metrics(paths)
+>>> list(df.columns)
+['sharpe', 'calmar', 'max_drawdown', 'total_return']
+>>> df.shape
+(2, 4)
+```
+
+## purgedcv.default_backtest_metrics
+
+```
+default_backtest_metrics(path: NDArrayAny, *, bars_per_year: int | None = None) -> dict[str, float]
+```
+
+Summarise one path of per-period returns.
+
+Non-finite entries (for example NaN from a fold that could not be fit) are dropped before the statistics are computed. A path with fewer than two finite returns yields all-NaN metrics.
+
+Returns are treated as **additive** (equity curve = cumulative sum), the convention for log returns. For simple returns supply a custom metric.
+
+Parameters:
+
+| Name            | Type         | Description                   | Default                                                                                                                                                                  |
+| --------------- | ------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `path`          | `NDArrayAny` | 1-D per-period return series. | *required*                                                                                                                                                               |
+| `bars_per_year` | \`int        | None\`                        | If given, the Sharpe ratio is annualised by sqrt(bars_per_year) and Calmar uses the annualised mean return. If None, Sharpe is per-bar and Calmar uses the total return. |
+
+Returns:
+
+| Type               | Description                                                 |
+| ------------------ | ----------------------------------------------------------- |
+| `dict[str, float]` | Dict with sharpe, calmar, max_drawdown, and                 |
+| `dict[str, float]` | total_return. max_drawdown is a positive magnitude, not a   |
+| `dict[str, float]` | signed value: 0.30 means a 30% peak-to-trough drawdown (not |
+| `dict[str, float]` | -0.30). So the worst path is the one with the largest       |
+| `dict[str, float]` | max_drawdown; sort descending, not ascending.               |
+
+Examples:
+
+```
+>>> import numpy as np
+>>> from purgedcv import default_backtest_metrics
+>>> m = default_backtest_metrics(np.array([0.01, -0.02, 0.03, 0.0]))
+>>> round(m["total_return"], 4)
+0.02
+>>> round(m["max_drawdown"], 4)
+0.02
+```
+
+# Purge and embargo
+
+These functions filter positional training indices. The [splitters](https://eslazarev.github.io/purged-cross-validation/api/splitters/index.md) compose them into complete cross-validation folds. See [time utilities](https://eslazarev.github.io/purged-cross-validation/api/time/index.md) for accepted timestamps and horizon conversion.
+
+## purgedcv.purge
+
+```
+purge(train_idx: NDArrayAny, test_idx: NDArrayAny, prediction_times: TimesLike, evaluation_times: TimesLike, purge_horizon: Timedelta | None = None) -> NDArrayAny
+```
+
+Drop training rows whose half-open label horizon overlaps any test horizon.
+
+Each test row contributes a half-open horizon `[prediction_time - purge_horizon, evaluation_time + purge_horizon)`. The intervals are merged before filtering, so disjoint test blocks purge only their local overlap zones rather than the full convex hull between them.
+
+A training row at position `i` is kept iff its label horizon overlaps none of those merged test horizons.
+
+Parameters:
+
+| Name               | Type         | Description                          | Default                                   |
+| ------------------ | ------------ | ------------------------------------ | ----------------------------------------- |
+| `train_idx`        | `NDArrayAny` | positional indices of training rows. | *required*                                |
+| `test_idx`         | `NDArrayAny` | positional indices of test rows.     | *required*                                |
+| `prediction_times` | `TimesLike`  | prediction times for all rows.       | *required*                                |
+| `evaluation_times` | `TimesLike`  | evaluation times for all rows.       | *required*                                |
+| `purge_horizon`    | \`Timedelta  | None\`                               | optional symmetric padding (None ≡ zero). |
+
+Returns:
+
+| Type         | Description                                                    |
+| ------------ | -------------------------------------------------------------- |
+| `NDArrayAny` | The subset of train_idx whose horizons do not overlap the test |
+| `NDArrayAny` | window. Input ordering and dtype are preserved.                |
+
+Examples:
+
+```
+>>> import numpy as np
+>>> import pandas as pd
+>>> from purgedcv import purge
+>>> pred = pd.Series(pd.date_range("2024-01-01", periods=10, freq="D"))
+>>> evalu = pred + pd.Timedelta(days=3)
+>>> train_idx = np.array([0, 1, 2, 3, 4, 8, 9])
+>>> test_idx = np.array([5, 6, 7])
+>>> purge(train_idx, test_idx, pred, evalu)
+array([0, 1, 2])
+```
+
+## purgedcv.apply_embargo
+
+```
+apply_embargo(train_idx: NDArrayAny, test_idx: NDArrayAny, prediction_times: TimesLike, evaluation_times: TimesLike, embargo: HorizonLike | None = None, *, embargo_observations: int | None = None, embargo_fraction: float | None = None) -> NDArrayAny
+```
+
+Drop training rows inside a post-test embargo window.
+
+Choose at most one embargo mode:
+
+- `embargo` uses a wall-clock duration and drops rows whose `prediction_time` falls inside any closed window `[test_evaluation_time, test_evaluation_time + embargo]`;
+- `embargo_observations` drops that many row positions immediately after each contiguous test block;
+- `embargo_fraction` drops `floor(n_samples * fraction)` row positions after each contiguous test block.
+
+Embargo is asymmetric: only rows after a test boundary are dropped. `embargo == 0`, `embargo_observations == 0`, and a fractional mode that rounds to zero are identities.
+
+Parameters:
+
+| Name                   | Type          | Description                          | Default                                                                                                                                          |
+| ---------------------- | ------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `train_idx`            | `NDArrayAny`  | positional indices of training rows. | *required*                                                                                                                                       |
+| `test_idx`             | `NDArrayAny`  | positional indices of test rows.     | *required*                                                                                                                                       |
+| `prediction_times`     | `TimesLike`   | prediction times for all rows.       | *required*                                                                                                                                       |
+| `evaluation_times`     | `TimesLike`   | evaluation times for all rows.       | *required*                                                                                                                                       |
+| `embargo`              | \`HorizonLike | None\`                               | post-test embargo duration.                                                                                                                      |
+| `embargo_observations` | \`int         | None\`                               | number of row positions to drop after each contiguous test block.                                                                                |
+| `embargo_fraction`     | \`float       | None\`                               | fraction of the full dataset to drop after each contiguous test block. Must be between 0 and 1 inclusive; the observation count is rounded down. |
+
+Returns:
+
+| Type         | Description                                                    |
+| ------------ | -------------------------------------------------------------- |
+| `NDArrayAny` | The subset of train_idx outside the post-test embargo windows. |
+| `NDArrayAny` | Input ordering and dtype are preserved.                        |
+
+Examples:
+
+```
+>>> import numpy as np
+>>> import pandas as pd
+>>> from purgedcv import apply_embargo
+>>> pred = pd.Series(pd.date_range("2024-01-01", periods=20, freq="D"))
+>>> evalu = pred + pd.Timedelta(days=1)
+>>> train_idx = np.array([11, 12, 13, 14])
+>>> test_idx = np.arange(5, 10)
+>>> apply_embargo(train_idx, test_idx, pred, evalu, pd.Timedelta(days=1))
+array([12, 13, 14])
+```
+
+# Splitters
+
+Choose a splitter here. Start with BaseTemporalSplitter for the shared time, purge, embargo, and group-validation parameters. Each concrete splitter documents which options it accepts and any differences in behavior.
+
+Use [diagnostics](https://eslazarev.github.io/purged-cross-validation/api/diagnostics/index.md) to inspect its folds before fitting a model.
+
+## purgedcv.BaseTemporalSplitter
+
+```
+BaseTemporalSplitter(*, prediction_times: TimesLike, evaluation_times: TimesLike, purge_horizon: HorizonLike | None = None, embargo: HorizonLike | None = None, embargo_observations: int | None = None, embargo_fraction: float | None = None, groups: ArrayLike1D | None = None)
+```
+
+Bases: `ABC`
+
+Duck-typed sklearn CV splitter with purge + embargo orchestration.
+
+Concrete subclasses implement `_iter_test_indices` to yield the raw test-index arrays for each fold. The base class handles purge, embargo, optional group-disjointness, and the sklearn-compatible split / get_n_splits protocol.
+
+Times are bound to the splitter at construction. This couples the splitter to a specific dataset's timestamps, which is intentional: a splitter for one dataset is rarely meaningful for another.
+
+Note
+
+The subclassing interface (`_iter_test_indices`, `_candidate_train_idx`, `_finalize_train_idx`) is an implementation detail, not part of the maintained `0.1.x` public contract. Subclasses may need adjustments before v1.0.
+
+Bind times and shared purge, embargo, and group settings.
+
+Supply at most one embargo mode, even when its value is zero. With all three modes left as `None`, no embargo is applied. Purging still removes training labels that overlap test labels.
+
+Parameters:
+
+| Name                   | Type          | Description                                                                                                                                                                                                                                                                             | Default                                                                                                                                                                                                                                                                                                                                                              |
+| ---------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `prediction_times`     | `TimesLike`   | Prediction times for all samples in positional row order. Must be 1-D, non-missing, and monotonically non-decreasing; duplicate times are allowed. Its length must match the data passed to split(). See TimesLike for accepted containers.                                             | *required*                                                                                                                                                                                                                                                                                                                                                           |
+| `evaluation_times`     | `TimesLike`   | End of each sample's label horizon. Must have the same length and temporal dtype family (datetime or timedelta) as prediction_times, with no missing values. Each value must be at or after its prediction time. Labels occupy half-open intervals \[prediction_time, evaluation_time). | *required*                                                                                                                                                                                                                                                                                                                                                           |
+| `purge_horizon`        | \`HorizonLike | None\`                                                                                                                                                                                                                                                                                  | Non-negative duration padding both ends of each test label horizon before checking training labels for overlap. None means zero padding. Zero padding does not disable label-overlap purging. Durations are parsed by parse_horizon.                                                                                                                                 |
+| `embargo`              | \`HorizonLike | None\`                                                                                                                                                                                                                                                                                  | Post-test wall-clock duration. When positive, removes training rows whose prediction times fall in any closed interval [test_evaluation_time, test_evaluation_time + embargo]. Must be non-negative; zero removes no rows.                                                                                                                                           |
+| `embargo_observations` | \`int         | None\`                                                                                                                                                                                                                                                                                  | Number of row positions immediately after each contiguous test block to exclude from training. Must be a non-negative integer; zero removes no rows. Counts positions in the full dataset, not the rows remaining after purge.                                                                                                                                       |
+| `embargo_fraction`     | \`float       | None\`                                                                                                                                                                                                                                                                                  | Fraction of the full dataset length used to compute floor(n_samples * embargo_fraction) embargoed row positions after each contiguous test block. Must be finite and in [0, 1]. A count that rounds to zero removes no rows.                                                                                                                                         |
+| `groups`               | \`ArrayLike1D | None\`                                                                                                                                                                                                                                                                                  | Optional group labels in positional row order, with the same length as the times and no missing values. When provided, each final train/test pair must have disjoint group labels or GroupLeakageError is raised. This argument enables validation; the concrete splitter decides how test folds are formed. The groups argument passed later to split() is ignored. |
+
+### get_n_splits
+
+```
+get_n_splits(X: object = None, y: object = None, groups: object = None) -> int
+```
+
+Return the total number of splits the iterator will yield.
+
+### split
+
+```
+split(X: NDArrayAny | DataFrame, y: object = None, groups: object = None) -> Iterator[tuple[NDArrayAny, NDArrayAny]]
+```
+
+Yield `(train_idx, test_idx)` pairs for each fold.
+
+The `y` and `groups` parameters of this method are accepted for sklearn protocol compatibility but ignored — group information must be bound at construction via the `groups` argument of `__init__`.
+
+When groups were bound at construction, assert_groups_disjoint is called on every fold after purge, embargo, and splitter-specific finalization; a GroupLeakageError is raised if any group identifier appears in both train and test of the same fold.
+
+### with_times
+
+```
+with_times(prediction_times: TimesLike, evaluation_times: TimesLike) -> BaseTemporalSplitter
+```
+
+Return a copy of this splitter with new times bound. All other parameters (`n_splits`, `purge_horizon`, every embargo mode, `groups`, and any subclass-specific state such as a cached unique-group list) are preserved unchanged.
+
+To change `groups` or any other construction parameter, build a fresh splitter via the constructor — this avoids surprising interactions between cached state and rebound inputs.
+
+Parameters:
+
+| Name               | Type        | Description                                                                                                  | Default    |
+| ------------------ | ----------- | ------------------------------------------------------------------------------------------------------------ | ---------- |
+| `prediction_times` | `TimesLike` | New prediction times, sorted in non-decreasing order, with the same number of rows as the original splitter. | *required* |
+| `evaluation_times` | `TimesLike` | New label-end times, aligned with the prediction times. Each end must be at or after its prediction time.    | *required* |
+
+Returns:
+
+| Type                   | Description                                                    |
+| ---------------------- | -------------------------------------------------------------- |
+| `BaseTemporalSplitter` | A shallow copy of the same concrete splitter type with the new |
+| `BaseTemporalSplitter` | times. The original splitter is not modified.                  |
+
+Raises:
+
+| Type         | Description                                                                         |
+| ------------ | ----------------------------------------------------------------------------------- |
+| `ValueError` | If the new times are invalid or their row count differs from the original splitter. |
+
+Examples:
+
+Reuse a three-fold configuration for a later dataset whose labels span three days instead of one. Longer labels remove more training rows, while the original splitter keeps its one-day horizons:
+
+```
+>>> import numpy as np
+>>> import pandas as pd
+>>> from purgedcv import PurgedKFold
+>>> pred = pd.date_range("2024-01-01", periods=12, freq="D")
+>>> cv = PurgedKFold(
+...     n_splits=3, prediction_times=pred,
+...     evaluation_times=pred + pd.Timedelta("1D"),
+... )
+>>> new_pred = pred + pd.Timedelta("30D")
+>>> rebound = cv.with_times(new_pred, new_pred + pd.Timedelta("3D"))
+>>> rebound is cv
+False
+>>> rebound.get_n_splits()
+3
+>>> features = np.zeros((12, 1))
+>>> [len(train) for train, _ in rebound.split(features)]
+[6, 4, 6]
+>>> [len(train) for train, _ in cv.split(features)]
+[8, 8, 8]
+```
+
+## purgedcv.WalkForwardSplit
+
+```
+WalkForwardSplit(n_splits: int, test_size: int, *, train_size: int | None = None, window: WindowMode = 'expanding', prediction_times: TimesLike, evaluation_times: TimesLike, purge_horizon: HorizonLike | None = None, embargo: HorizonLike | None = None, embargo_observations: int | None = None, embargo_fraction: float | None = None)
+```
+
+Bases: `BaseTemporalSplitter`
+
+Walk-forward CV with sliding or expanding training window.
+
+For `window="expanding"` and zero purge/embargo, this matches [`sklearn.model_selection.TimeSeriesSplit`](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html). For `window="sliding"`, the training window has a fixed maximum length (the most recent `train_size` samples before the test fold).
+
+Post-test embargo parameters are accepted for API consistency with the other temporal splitters, but they cannot remove rows here: every candidate training index is strictly before the test fold. Use `purge_horizon` to remove pre-test rows whose label horizons overlap the test boundary.
+
+Examples:
+
+```
+>>> import numpy as np
+>>> import pandas as pd
+>>> from purgedcv import WalkForwardSplit
+>>> pred = pd.Series(pd.date_range("2024-01-01", periods=10, freq="D"))
+>>> evalu = pred + pd.Timedelta(days=1)
+>>> cv = WalkForwardSplit(
+...     n_splits=3, test_size=2,
+...     prediction_times=pred, evaluation_times=evalu,
+... )
+>>> cv.get_n_splits()
+3
+```
+
+Configure a walk-forward CV splitter.
+
+Parameters:
+
+| Name                   | Type          | Description                                                                                                                                                                                                    | Default                                                                                                                                                                                                                                                                                    |
+| ---------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `n_splits`             | `int`         | Number of folds to yield. Test folds tile the END of the dataset; each fold trains only on data strictly before its test indices.                                                                              | *required*                                                                                                                                                                                                                                                                                 |
+| `test_size`            | `int`         | Number of consecutive rows in each test fold. n_splits * test_size must be strictly less than n_samples.                                                                                                       | *required*                                                                                                                                                                                                                                                                                 |
+| `train_size`           | \`int         | None\`                                                                                                                                                                                                         | Maximum number of training rows per fold after purge. Counts kept rows, not raw indices, so with a purge gap and train_size=100 the effective training set may use indices spanning more than 100 rows. Must be None when window='expanding' and a positive integer when window='sliding'. |
+| `window`               | `WindowMode`  | "expanding" (default) uses all pre-test data as training; matches sklearn.model_selection.TimeSeriesSplit when purge is zero. "sliding" caps each training set at the most recent train_size rows after purge. | `'expanding'`                                                                                                                                                                                                                                                                              |
+| `prediction_times`     | `TimesLike`   | Per-sample prediction times for the dataset. Bound at construction so split matches the sklearn signature.                                                                                                     | *required*                                                                                                                                                                                                                                                                                 |
+| `evaluation_times`     | `TimesLike`   | Per-sample evaluation times. Required to apply purge correctly.                                                                                                                                                | *required*                                                                                                                                                                                                                                                                                 |
+| `purge_horizon`        | \`HorizonLike | None\`                                                                                                                                                                                                         | Extra padding added to each side of the test label window, on top of the overlap purge that evaluation_times already drives. None means zero padding. Overlapping labels are still purged.                                                                                                 |
+| `embargo`              | \`HorizonLike | None\`                                                                                                                                                                                                         | Accepted for consistency, but has no effect because walk-forward training rows are all before the test fold.                                                                                                                                                                               |
+| `embargo_observations` | \`int         | None\`                                                                                                                                                                                                         | Accepted for consistency; also a no-op for the strictly pre-test candidate training set. Mutually exclusive with the other modes.                                                                                                                                                          |
+| `embargo_fraction`     | \`float       | None\`                                                                                                                                                                                                         | Accepted for consistency; also a no-op for the strictly pre-test candidate training set. Mutually exclusive with the other modes.                                                                                                                                                          |
+
+Raises:
+
+| Type         | Description                                                                                                                                                                      |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ValueError` | if window is not one of the literal values, if n_splits < 1 or test_size < 1, if train_size is supplied with window='expanding', or if train_size is None with window='sliding'. |
+
+## purgedcv.PurgedKFold
+
+```
+PurgedKFold(n_splits: int, *, prediction_times: TimesLike, evaluation_times: TimesLike, purge_horizon: HorizonLike | None = None, embargo: HorizonLike | None = None, embargo_observations: int | None = None, embargo_fraction: float | None = None)
+```
+
+Bases: `BaseTemporalSplitter`
+
+K-fold CV with contiguous test folds and purge + embargo applied.
+
+Test folds tile the index space contiguously: fold k holds rows `[start_k, start_k + size_k)` where `size_k` differs across folds by at most one due to integer division. Train = complement of the test fold, with D2 purge and D3 embargo applied by the base class.
+
+For zero `purge_horizon` and `embargo` the test folds are identical to [`sklearn.model_selection.KFold(shuffle=False)`](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.KFold.html). Purge still drops any training row whose own label horizon `[prediction_time, evaluation_time)` overlaps the test labels, so the training set equals the full complement only when no two label horizons overlap (for instance when `evaluation_times` equals `prediction_times`). The splitter then degrades exactly to `KFold(shuffle=False)`.
+
+The first `n_samples % n_splits` folds receive `n_samples // n_splits + 1` rows; the remaining folds receive `n_samples // n_splits`. When `n_splits > n_samples`, the excess folds are empty — the base class purge and embargo handle empty arrays gracefully.
+
+Examples:
+
+```
+>>> import numpy as np
+>>> import pandas as pd
+>>> from purgedcv import PurgedKFold
+>>> pred = pd.Series(pd.date_range("2024-01-01", periods=20, freq="D"))
+>>> evalu = pred + pd.Timedelta(days=1)
+>>> cv = PurgedKFold(
+...     n_splits=5,
+...     prediction_times=pred, evaluation_times=evalu,
+... )
+>>> cv.get_n_splits()
+5
+```
+
+Configure a purged k-fold splitter.
+
+Parameters:
+
+| Name                   | Type          | Description                                                                                | Default                                                                                                                                                                                    |
+| ---------------------- | ------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `n_splits`             | `int`         | Number of folds. Must be at least 2.                                                       | *required*                                                                                                                                                                                 |
+| `prediction_times`     | `TimesLike`   | Per-sample prediction times. Bound at construction so split matches the sklearn signature. | *required*                                                                                                                                                                                 |
+| `evaluation_times`     | `TimesLike`   | Per-sample evaluation times.                                                               | *required*                                                                                                                                                                                 |
+| `purge_horizon`        | \`HorizonLike | None\`                                                                                     | Extra padding added to each side of the test label window, on top of the overlap purge that evaluation_times already drives. None means zero padding. Overlapping labels are still purged. |
+| `embargo`              | \`HorizonLike | None\`                                                                                     | Post-test embargo duration; training rows whose prediction time falls in any closed window [test_evaluation_time, test_evaluation_time + embargo] are dropped. None means no embargo.      |
+| `embargo_observations` | \`int         | None\`                                                                                     | Number of row positions to embargo after each test block. Mutually exclusive with embargo and embargo_fraction.                                                                            |
+| `embargo_fraction`     | \`float       | None\`                                                                                     | Fraction of the full dataset to embargo after each test block, rounded down to a row count. Must be in [0, 1] and is mutually exclusive with the other modes.                              |
+
+Raises:
+
+| Type         | Description      |
+| ------------ | ---------------- |
+| `ValueError` | if n_splits < 2. |
+
+## purgedcv.PurgedGroupKFold
+
+```
+PurgedGroupKFold(n_splits: int, *, prediction_times: TimesLike, evaluation_times: TimesLike, groups: ArrayLike1D, purge_horizon: HorizonLike | None = None, embargo: HorizonLike | None = None, embargo_observations: int | None = None, embargo_fraction: float | None = None)
+```
+
+Bases: `BaseTemporalSplitter`
+
+Group-aware k-fold variant of PurgedKFold.
+
+Each test fold consists of all rows from a contiguous block of unique group identifiers, so no `group_id` ever appears in both train and test of the same fold. Purge and embargo still apply ACROSS group boundaries — training rows from other groups whose horizons overlap the test window are dropped by D2/D3 in the base class.
+
+Groups are assigned to fold blocks in first-appearance order within the `groups` Series (the order returned by `pd.Series.unique()`). For temporal coherence — patients enrolled in chronological order, assets in time-of-IPO order — ensure the `groups` Series is sorted by first occurrence time.
+
+Observation-count and fractional embargo operate on row positions, not group identities. They apply after every contiguous run of test positions. If a fold's groups are interleaved through the dataset, that fold contains several short test runs and positional embargo can remove substantially more rows than a single fold-level buffer would.
+
+The base class's assert_groups_disjoint enforcement runs on every fold automatically because `groups` is bound at construction.
+
+Useful in clinical ML (no patient appears in both sides of a fold) and any setting where grouped observations must not leak across the train/test boundary. Groups must not share a time range. On a panel where every asset covers the same dates, each training label overlaps a test label on the same date, so purge empties every training fold. For such asset panels, combine `sklearn.model_selection.GroupKFold` with a time split instead.
+
+Examples:
+
+```
+>>> import numpy as np
+>>> import pandas as pd
+>>> from purgedcv import PurgedGroupKFold
+>>> pred = pd.Series(pd.date_range("2024-01-01", periods=12, freq="D"))
+>>> evalu = pred + pd.Timedelta(days=1)
+>>> groups = pd.Series(np.repeat([0, 1, 2, 3], 3))
+>>> cv = PurgedGroupKFold(
+...     n_splits=2,
+...     prediction_times=pred, evaluation_times=evalu,
+...     groups=groups,
+... )
+>>> cv.get_n_splits()
+2
+```
+
+Configure a group-aware purged k-fold splitter.
+
+Parameters:
+
+| Name                   | Type          | Description                                                                                                                                                                            | Default                                                                                                                                                                                    |
+| ---------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `n_splits`             | `int`         | Number of folds. Must be at least 2 and must not exceed the number of unique group identifiers.                                                                                        | *required*                                                                                                                                                                                 |
+| `prediction_times`     | `TimesLike`   | Per-sample prediction times.                                                                                                                                                           | *required*                                                                                                                                                                                 |
+| `evaluation_times`     | `TimesLike`   | Per-sample evaluation times.                                                                                                                                                           | *required*                                                                                                                                                                                 |
+| `groups`               | `ArrayLike1D` | Group identifier per sample. Must have the same length as prediction_times. Unique groups are partitioned into n_splits contiguous blocks in the order returned by pd.Series.unique(). | *required*                                                                                                                                                                                 |
+| `purge_horizon`        | \`HorizonLike | None\`                                                                                                                                                                                 | Extra padding added to each side of the test label window, on top of the overlap purge that evaluation_times already drives. None means zero padding. Overlapping labels are still purged. |
+| `embargo`              | \`HorizonLike | None\`                                                                                                                                                                                 | Post-test embargo duration. None means no embargo.                                                                                                                                         |
+| `embargo_observations` | \`int         | None\`                                                                                                                                                                                 | Number of row positions to embargo after each contiguous run of test positions. Interleaved test groups may create many such runs. Mutually exclusive with embargo and embargo_fraction.   |
+| `embargo_fraction`     | \`float       | None\`                                                                                                                                                                                 | Fraction of the full dataset to embargo after each contiguous run of test positions, rounded down. Interleaved groups may create many runs. Mutually exclusive with the other modes.       |
+
+Raises:
+
+| Type         | Description                                         |
+| ------------ | --------------------------------------------------- |
+| `ValueError` | if n_splits < 2 or n_splits > len(groups.unique()). |
+
+## purgedcv.CombinatorialPurgedCV
+
+```
+CombinatorialPurgedCV(n_splits: int, n_test_groups: int, *, prediction_times: TimesLike, evaluation_times: TimesLike, purge_horizon: HorizonLike | None = None, embargo: HorizonLike | None = None, embargo_observations: int | None = None, embargo_fraction: float | None = None)
+```
+
+Bases: `BaseTemporalSplitter`
+
+Combinatorial Purged Cross-Validation (fold enumeration).
+
+Partitions the time-ordered samples into `n_splits` contiguous group blocks. For each combination of `n_test_groups` chosen from those blocks, yields one fold whose test indices are the union of the chosen blocks. Total folds: `C(n_splits, n_test_groups)`.
+
+Each group block appears as test in exactly `C(n_splits - 1, n_test_groups - 1)` folds.
+
+The base class applies D2 purge and D3 embargo to each fold's train set. backtest_paths then assembles the C(N,K) folds into n_paths time-ordered out-of-sample sequences.
+
+See *Advances in Financial Machine Learning* (Lopez de Prado, Wiley 2018), chapter 12 section 12.4, for the original method.
+
+Examples:
+
+```
+>>> import numpy as np
+>>> import pandas as pd
+>>> from purgedcv import CombinatorialPurgedCV
+>>> pred = pd.Series(pd.date_range("2024-01-01", periods=24, freq="D"))
+>>> evalu = pred + pd.Timedelta(days=1)
+>>> cv = CombinatorialPurgedCV(
+...     n_splits=6, n_test_groups=2,
+...     prediction_times=pred, evaluation_times=evalu,
+... )
+>>> cv.get_n_splits()
+15
+```
+
+Configure a Combinatorial Purged CV splitter.
+
+Parameters:
+
+| Name                   | Type          | Description                                                                               | Default                                                                                                                                                                                    |
+| ---------------------- | ------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `n_splits`             | `int`         | Number of contiguous group blocks to partition the samples into. Must be at least 2.      | *required*                                                                                                                                                                                 |
+| `n_test_groups`        | `int`         | Number of group blocks chosen as the test set in each fold. Must be in [1, n_splits - 1]. | *required*                                                                                                                                                                                 |
+| `prediction_times`     | `TimesLike`   | Per-sample prediction times.                                                              | *required*                                                                                                                                                                                 |
+| `evaluation_times`     | `TimesLike`   | Per-sample evaluation times.                                                              | *required*                                                                                                                                                                                 |
+| `purge_horizon`        | \`HorizonLike | None\`                                                                                    | Extra padding added to each side of the test label window, on top of the overlap purge that evaluation_times already drives. None means zero padding. Overlapping labels are still purged. |
+| `embargo`              | \`HorizonLike | None\`                                                                                    | Post-test embargo duration; training rows whose prediction time falls in any closed window [test_evaluation_time, test_evaluation_time + embargo] are dropped. None means no embargo.      |
+| `embargo_observations` | \`int         | None\`                                                                                    | Number of row positions to embargo after each contiguous test block. Mutually exclusive with embargo and embargo_fraction.                                                                 |
+| `embargo_fraction`     | \`float       | None\`                                                                                    | Fraction of the full dataset to embargo after each contiguous test block, rounded down. Mutually exclusive with the other modes.                                                           |
+
+Raises:
+
+| Type         | Description                                                                                                  |
+| ------------ | ------------------------------------------------------------------------------------------------------------ |
+| `ValueError` | if n_splits < 2, if n_splits exceeds the number of samples, or if n_test_groups is not in [1, n_splits - 1]. |
+
+### backtest_paths
+
+```
+backtest_paths(estimator: object, X: NDArrayAny | DataFrame, y: NDArrayAny | Series) -> NDArrayAny
+```
+
+Fit `estimator` on each fold and reconstruct the C(N-1, K-1) out-of-sample backtest paths.
+
+For each of the C(N, K) folds:
+
+1. Clone the estimator (so per-fold fits do not contaminate each other or the original).
+1. Fit on the fold's training set (after purge + embargo).
+1. Predict on the fold's test set.
+1. If the fold has no training rows under an unusually aggressive purge/embargo configuration, the predictions for that fold are NaN.
+
+The per-fold predictions are then handed to reconstruct_paths, which assembles them into an `(n_paths, n_samples)` matrix where each row is a complete time-ordered out-of-sample prediction sequence.
+
+Parameters:
+
+| Name        | Type         | Description                                                     | Default                                                                                                                                                                                                                                                                                     |
+| ----------- | ------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `estimator` | `object`     | A scikit-learn estimator with fit(X, y) and predict(X) methods. | *required*                                                                                                                                                                                                                                                                                  |
+| `X`         | \`NDArrayAny | DataFrame\`                                                     | Feature matrix of shape (n_samples, n_features). A pandas or polars DataFrame is passed to the estimator as a DataFrame, so pipelines that select columns by name (for example with ColumnTransformer) work. Rows are taken by position, so the index does not need to be sorted or unique. |
+| `y`         | \`NDArrayAny | Series\`                                                        | Target vector of shape (n_samples,).                                                                                                                                                                                                                                                        |
+
+Returns:
+
+| Type         | Description                                                    |
+| ------------ | -------------------------------------------------------------- |
+| `NDArrayAny` | (n_paths, n_samples) array of out-of-sample predictions        |
+| `NDArrayAny` | with n_paths = C(n_splits - 1, n_test_groups - 1). The array   |
+| `NDArrayAny` | is float when the predictions are numeric. When predict        |
+| `NDArrayAny` | returns non-numeric values, such as string class labels, it is |
+| `NDArrayAny` | an object array holding those values. Affected entries contain |
+| `NDArrayAny` | NaN when an upstream fold could not be fit.                    |
+
+Raises:
+
+| Type                          | Description                                                                            |
+| ----------------------------- | -------------------------------------------------------------------------------------- |
+| `AttributeError or TypeError` | if estimator lacks fit or predict.                                                     |
+| `ValueError`                  | if y does not match X in length, or if predict does not return one value per test row. |
+
+Examples:
+
+```
+>>> import warnings
+>>> import numpy as np
+>>> import pandas as pd
+>>> from sklearn.dummy import DummyRegressor
+>>> from sklearn.exceptions import FitFailedWarning
+>>> from purgedcv import CombinatorialPurgedCV
+>>> pred = pd.Series(pd.date_range("2024-01-01", periods=16, freq="D"))
+>>> evalu = pred + pd.Timedelta(days=1)
+>>> cv = CombinatorialPurgedCV(
+...     n_splits=4, n_test_groups=2,
+...     prediction_times=pred, evaluation_times=evalu,
+... )
+>>> X = np.arange(16).reshape(-1, 1).astype(float)
+>>> y = np.arange(16).astype(float)
+>>> with warnings.catch_warnings():
+...     warnings.simplefilter("ignore", FitFailedWarning)
+...     paths = cv.backtest_paths(DummyRegressor(strategy="mean"), X, y)
+>>> paths.shape
+(3, 16)
+```
+
+### reconstruct_paths
+
+```
+reconstruct_paths(fold_predictions: Sequence[NDArrayAny]) -> NDArrayAny
+```
+
+Assemble per-fold predictions into the C(N-1, K-1) backtest paths.
+
+Ergonomic wrapper around reconstruct_paths. The splitter already knows `n_splits`, `n_test_groups`, the fold test-index layout, and `n_samples` (from the bound times), so the caller supplies only one prediction array per fold, in split order. Use this when you ran the fits yourself (for example a per-fold backtest loop) rather than via backtest_paths.
+
+Parameters:
+
+| Name               | Type                   | Description                                                                                                                                                                                             | Default    |
+| ------------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `fold_predictions` | `Sequence[NDArrayAny]` | One array per fold, in the same order as split yields folds; fold_predictions[f] holds the predictions for that fold's test rows, in test-index order. There must be C(n_splits, n_test_groups) arrays. | *required* |
+
+Returns:
+
+| Type         | Description                                                  |
+| ------------ | ------------------------------------------------------------ |
+| `NDArrayAny` | (n_paths, n_samples) array of out-of-sample predictions with |
+| `NDArrayAny` | n_paths = C(n_splits - 1, n_test_groups - 1).                |
+
+Raises:
+
+| Type         | Description                                                                             |
+| ------------ | --------------------------------------------------------------------------------------- |
+| `ValueError` | on a fold-count or fold-prediction length mismatch (propagated from reconstruct_paths). |
+
+Examples:
+
+```
+>>> import numpy as np
+>>> import pandas as pd
+>>> from purgedcv import CombinatorialPurgedCV
+>>> pred = pd.Series(pd.date_range("2024-01-01", periods=16, freq="D"))
+>>> evalu = pred + pd.Timedelta(days=1)
+>>> cv = CombinatorialPurgedCV(
+...     n_splits=4, n_test_groups=2,
+...     prediction_times=pred, evaluation_times=evalu,
+... )
+>>> X = np.zeros((16, 1))
+>>> fold_preds = [
+...     np.full(len(test), float(i))
+...     for i, (_, test) in enumerate(cv.split(X))
+... ]
+>>> cv.reconstruct_paths(fold_preds).shape
+(3, 16)
+```
+
+## purgedcv.CombinatoriallySymmetricCV
+
+```
+CombinatoriallySymmetricCV(n_splits: int, *, prediction_times: TimesLike, evaluation_times: TimesLike, purge_horizon: HorizonLike | None = None, embargo: HorizonLike | None = None, embargo_observations: int | None = None, embargo_fraction: float | None = None)
+```
+
+Bases: `CombinatorialPurgedCV`
+
+Combinatorially Symmetric Cross-Validation (CSCV).
+
+The special case of CombinatorialPurgedCV with `n_test_groups = n_splits // 2`: every fold cuts the timeline into two equal halves, one in-sample and one out-of-sample. CSCV is the substrate of probability_of_backtest_overfitting; expose it directly when you want the symmetric IS/OOS folds without going through the PBO estimator.
+
+See *Advances in Financial Machine Learning* (Lopez de Prado, Wiley 2018), chapter 11.
+
+Examples:
+
+```
+>>> import pandas as pd
+>>> from purgedcv import CombinatoriallySymmetricCV
+>>> pred = pd.Series(pd.date_range("2024-01-01", periods=24, freq="D"))
+>>> evalu = pred + pd.Timedelta(days=1)
+>>> cv = CombinatoriallySymmetricCV(
+...     n_splits=6, prediction_times=pred, evaluation_times=evalu,
+... )
+>>> cv.get_n_splits()
+20
+```
+
+Configure a CSCV splitter.
+
+Parameters:
+
+| Name                   | Type          | Description                                                                                                                      | Default                                                                           |
+| ---------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `n_splits`             | `int`         | Number of contiguous group blocks. Must be even and at least 2; half are chosen as the test (out-of-sample) groups in each fold. | *required*                                                                        |
+| `prediction_times`     | `TimesLike`   | Per-sample prediction times.                                                                                                     | *required*                                                                        |
+| `evaluation_times`     | `TimesLike`   | Per-sample evaluation times.                                                                                                     | *required*                                                                        |
+| `purge_horizon`        | \`HorizonLike | None\`                                                                                                                           | Optional purge horizon applied per fold.                                          |
+| `embargo`              | \`HorizonLike | None\`                                                                                                                           | Optional embargo horizon applied per fold.                                        |
+| `embargo_observations` | \`int         | None\`                                                                                                                           | Optional number of post-test row positions embargoed per contiguous block.        |
+| `embargo_fraction`     | \`float       | None\`                                                                                                                           | Optional fraction of the dataset embargoed as row positions per contiguous block. |
+
+Raises:
+
+| Type         | Description                    |
+| ------------ | ------------------------------ |
+| `ValueError` | if n_splits is odd or below 2. |
+
+# Time inputs and utilities
+
+Check the dtypes first. These aliases describe accepted time arrays, group labels, and horizon values. Use the utilities to validate timestamps or convert a duration. Concrete [splitters](https://eslazarev.github.io/purged-cross-validation/api/splitters/index.md) bind prediction and evaluation times at construction.
+
+## Input type aliases
+
+## purgedcv.TimesLike
+
+```
+TimesLike: TypeAlias = ArrayLike1D
+```
+
+Time inputs for `prediction_times` and `evaluation_times`.
+
+Accepts the same containers as ArrayLike1D. After coercion, inputs must have a `datetime64` or `timedelta64` dtype, not strings or numeric timestamps. Examples include pandas `DatetimeIndex` or `Series`, NumPy temporal arrays, Python lists of datetime/timedelta objects, and polars temporal `Series`. Timezone-aware pandas inputs are normalized to UTC.
+
+validate_times checks lengths, temporal dtype families, missing values, and label ordering. Splitters also require non-decreasing prediction times.
+
+## purgedcv.ArrayLike1D
+
+```
+ArrayLike1D: TypeAlias = NDArrayAny | Sequence[Any] | SupportsToNumpy
+```
+
+A 1-D array-like of arbitrary elements: a NumPy array, a Python sequence, or a sized object exposing `.to_numpy()` (including pandas and polars containers).
+
+This is the container contract shared by time inputs and group labels; only the element semantics differ. Public functions coerce inputs to 1-D NumPy arrays and validate the shape at runtime.
+
+Unlike a bare `Any`, this alias rejects unrelated types (an `int`, a mapping) statically. It is a concrete union rather than a string, so `typing.get_type_hints` can resolve annotations on public functions.
+
+## purgedcv.HorizonLike
+
+```
+HorizonLike = str | pd.Timedelta | timedelta | np.timedelta64
+```
+
+A purge or embargo duration accepted as text or a timedelta scalar.
+
+Use a fixed-duration string such as `"2D"`, `"6h"`, or `"30min"`, a pandas `Timedelta`, a Python `datetime.timedelta`, or a NumPy `timedelta64`. parse_horizon rejects negative or missing durations and ambiguous calendar offsets such as months or years. `None` is not part of this alias; individual parameters may accept it with their own default semantics.
+
+## Time and horizon utilities
+
+## purgedcv.parse_horizon
+
+```
+parse_horizon(value: HorizonLike) -> pd.Timedelta
+```
+
+Coerce a horizon-like input to a non-negative `pd.Timedelta`.
+
+Accepts pandas offset strings (`"2D"`, `"6h"`, `"30min"`), `pd.Timedelta`, `datetime.timedelta`, and `numpy.timedelta64`. Rejects missing/`NaT` values, negative durations, and calendar-ambiguous offsets such as `"M"` (month) or `"Y"` (year), which do not represent a fixed duration in seconds.
+
+Parameters:
+
+| Name    | Type          | Description           | Default    |
+| ------- | ------------- | --------------------- | ---------- |
+| `value` | `HorizonLike` | The horizon to parse. | *required* |
+
+Returns:
+
+| Type        | Description                  |
+| ----------- | ---------------------------- |
+| `Timedelta` | A non-negative pd.Timedelta. |
+
+Raises:
+
+| Type         | Description                                                            |
+| ------------ | ---------------------------------------------------------------------- |
+| `ValueError` | if the input is missing/NaT, negative, or a calendar-ambiguous string. |
+| `TypeError`  | if the input is not one of the supported types.                        |
+
+Examples:
+
+```
+>>> from purgedcv import parse_horizon
+>>> parse_horizon("2D")
+Timedelta('2 days 00:00:00')
+>>> parse_horizon("6h")
+Timedelta('0 days 06:00:00')
+```
+
+## purgedcv.horizons_overlap
+
+```
+horizons_overlap(a_start: Timestamp, a_end: Timestamp, b_start: Timestamp, b_end: Timestamp) -> bool
+```
+
+Return `True` iff half-open intervals `[a_start, a_end)` and `[b_start, b_end)` overlap.
+
+Touching intervals (`a_end == b_start`) do NOT overlap. The function is symmetric in its arguments.
+
+A zero-length interval (`start == end`) is empty, so it overlaps nothing, not even an interval that contains its instant. Purge and the leakage diagnostics apply the same rule. As a result, `evaluation_times == prediction_times` purges no rows.
+
+Examples:
+
+```
+>>> import pandas as pd
+>>> from purgedcv import horizons_overlap
+>>> horizons_overlap(
+...     pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-03"),
+...     pd.Timestamp("2024-01-02"), pd.Timestamp("2024-01-04"),
+... )
+True
+>>> horizons_overlap(
+...     pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-02"),
+...     pd.Timestamp("2024-01-02"), pd.Timestamp("2024-01-03"),
+... )
+False
+```
+
+## purgedcv.validate_times
+
+```
+validate_times(prediction_times: TimesLike, evaluation_times: TimesLike, *, require_monotonic: bool = True) -> None
+```
+
+Validate that `prediction_times` and `evaluation_times` are well-formed.
+
+Raises:
+
+| Type         | Description                                                                                                                                                                                                                                                |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ValueError` | on length mismatch, non-temporal dtype, mixed timezone awareness, NaT values, evaluation_times < prediction_times at any row, or (when require_monotonic) non-monotonic prediction times. The error message names the offending row index when applicable. |
+
+Examples:
+
+```
+>>> import pandas as pd
+>>> from purgedcv import validate_times
+>>> pred = pd.Series(pd.date_range("2024-01-01", periods=5, freq="D"))
+>>> evalu = pred + pd.Timedelta(days=1)
+>>> validate_times(pred, evalu)
+```
+# Background
+
+# Why this exists
+
+Time-series validation starts with a question: what information will be available when the model is used? A row's label may cover a future interval, and several rows may belong to the same household, patient, or asset. The split needs to reflect that structure.
+
+`purgedcv` provides label-aware cross-validation through the scikit-learn splitter interface. It brings purging, embargoes, and backtest-path analysis into one package, with diagnostics that let users inspect the resulting folds.
+
+## The underlying problem
+
+Consider a label defined as the return over the next five days. Neighbouring rows share part of that outcome window. If those rows land in different folds, training and test labels can share information, making validation scores optimistic. Purging removes training rows whose label intervals overlap test intervals.
+
+Overlap is not the only concern. Rows just after a test window may still be serially dependent on it. An embargo excludes a chosen buffer after the test window; the appropriate buffer depends on the data and the deployment question. It does not guarantee independence.
+
+The methods follow Marcos López de Prado's *Advances in Financial Machine Learning* (Wiley, 2018): purging and embargoing in chapter 7, and Combinatorial Purged Cross-Validation (CPCV) in chapter 12. Bailey and López de Prado's Probabilistic and Deflated Sharpe Ratio address uncertainty in performance estimates and selection across multiple trials.
+
+## Related software
+
+Several projects provide tools for time-series validation and financial machine learning. They have different scopes. The links below describe each project's own interface and intended use; this is a reading list, not a ranking.
+
+| Project                                                                                                        | Documented scope                                                                                                  |
+| -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| [scikit-learn](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html) | `TimeSeriesSplit` provides ordered train/test splits with a configurable gap measured in samples.                 |
+| [tscv](https://tscv.readthedocs.io/en/latest/)                                                                 | Time-series cross-validation with gaps between training and test observations.                                    |
+| [timeseriescv](https://github.com/sam31415/timeseriescv)                                                       | Purged walk-forward and combinatorial cross-validation using prediction and evaluation times.                     |
+| [mlfinlab](https://hudsonthames.org/mlfinlab/)                                                                 | Financial machine-learning tools, including cross-validation and backtest-overfitting analysis.                   |
+| [mlfinpy](https://mlfinpy.readthedocs.io/en/latest/)                                                           | Financial machine-learning tools with documentation on data preparation, modelling, and cross-validation.         |
+| [RiskLabAI](https://github.com/RiskLabAI/RiskLabAI.py)                                                         | Quantitative-finance and financial machine-learning methods, including purged and combinatorial cross-validation. |
+
+## Where this package sits
+
+`purgedcv` focuses on the validation step. It is MIT-licensed and exposes splitters that can be passed to scikit-learn model-selection functions. Prediction and evaluation times are explicit inputs, so each observation can have its own label horizon.
+
+The [API reference](https://eslazarev.github.io/purged-cross-validation/api/index.md) covers:
+
+- Purge and embargo primitives for building or inspecting a split.
+- Walk-forward, purged k-fold, group-purged, and combinatorial splitters.
+- CPCV path reconstruction and metrics on the reconstructed paths.
+- Sharpe-ratio statistics and backtest-overfitting analysis.
+- Fold reports and assertions for temporal overlap and group separation.
+
+The algorithms come from the cited literature. The package's contribution is an implementation with a shared interface, typed inputs, and executable examples. Tests cover split invariants and numerical results. They are useful checks, not a guarantee that a particular research design is valid.
+
+## Choosing a validation design
+
+Start with deployment. Predicting future observations for known households is a different question from predicting for households never seen in training. The first calls for a temporal design; the second also needs group separation.
+
+CPCV provides several backtest paths from combinations of test folds. Those paths share data and are not independent trials. Walk-forward validation may better match a deployment process that always trains on the past. Neither choice establishes that a model will generalize.
+
+Purging cannot correct features computed with future information, preprocessing fitted before cross-validation, or a holdout reused during model selection. Keep those checks in the experiment too. See the [quickstart](https://eslazarev.github.io/purged-cross-validation/quickstart/index.md) for examples and [diagnostics](https://eslazarev.github.io/purged-cross-validation/api/diagnostics/index.md) for fold-level checks.
+
+## Sources
+
+- López de Prado (2018), *Advances in Financial Machine Learning*, chapters 7 and 12.
+- Bailey and López de Prado (2012), *The Sharpe Ratio Efficient Frontier*.
+- Bailey and López de Prado (2014), *The Deflated Sharpe Ratio*.
+
+Bibliographic links are listed under [Methodology references in the README](https://github.com/eslazarev/purged-cross-validation#methodology-references).
+
+# Examples
+
+The repository ships fifteen worked notebooks: controlled synthetic studies, real public datasets, model-selection regret experiments, and a full backtest overfitting audit. The point is to show the honest range of outcomes, including the undramatic ones, not only the alarming cases.
+
+The notebooks live in [`examples/`](https://github.com/eslazarev/purged-cross-validation/tree/main/examples) and run on `pip install "purgedcv[examples]"`. Each one downloads its dataset on first run and caches it in `examples/data/` (git-ignored), so subsequent runs are fully offline. The [examples README](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/README.md) documents per-notebook data sources, licences, and download sizes.
+
+## Controlled proof (no download)
+
+[**synthetic_leakage_proof**](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/synthetic_leakage_proof.ipynb) — a target nothing can predict next to a monotone clock feature. Naive shuffled k-fold scores R² between 0.83 and 0.91 on noise; `PurgedKFold` drives the train/test label overlap from 100 % to 0 % and the score collapses below a predict-the-mean baseline. Deterministic, fixed seed, no network.
+
+[**cv-leakage-controlled-study**](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/cv-leakage-controlled-study.ipynb) — the same known-zero-skill construction repeated across 30 independent realisations. It compares shuffled and unshuffled KFold, walk-forward, and purged k-fold; only the shuffled split reports positive RandomForest skill. Deterministic and self-contained.
+
+## Real datasets — dramatic leak
+
+[**ohlc_trading_signal**](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/ohlc_trading_signal.ipynb) — Binance BTC/USDT daily bars, 20-bar forward return. Naive shuffled k-fold reports R² ≈ +0.85 for a feature with no economic reason to forecast returns; `PurgedKFold` takes it to about −1.2.
+
+[**earthquake_magnitude_leakage**](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/earthquake_magnitude_leakage.ipynb) — USGS catalogue, M5+. Magnitude is unpredictable from past magnitudes by the Gutenberg–Richter law (empirical autocorrelation +0.02); naive shuffled k-fold still prints R² = +0.65. Purged (−0.75), blocked (−1.13), and walk-forward (−1.24) all return the correct verdict of no skill.
+
+[**air_quality_clock_leakage**](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/air_quality_clock_leakage.ipynb) — UCI air quality, 72-hour benzene horizon. Three ordinary lag features give naive R² ≈ 0.07. Adding one innocuous cumulative-hour counter sends naive R² to 0.99 while `PurgedKFold` (−1.52) and `WalkForwardSplit` (−0.81) do not move. The mechanism behind every phantom edge in one notebook.
+
+## Real datasets — measured, undramatic
+
+[**uk_smart_meter_lcl**](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/uk_smart_meter_lcl.ipynb) — UK Power Networks Low Carbon London demand. On the full population of 4,284 eligible Standard-tariff households measured by `tools/lcl_full_benchmark.py` (20 seeded subsamples of 60), the temporal-leakage gap between naive shuffled k-fold and walk-forward is small (1.60 %, 95 % CI 1.27 – 1.94 %). The leak that actually bites is by household: scoring on unseen customers is 6.03 % worse than the pooled temporal estimate (95 % CI 4.93 – 7.12 %). Which split you need follows from what you intend to deploy on.
+
+[**selection_regret_lcl**](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/selection_regret_lcl.ipynb) — LCL model selection on 48 households followed by deployment to 12 unseen households. Naive shuffled KFold chooses a deep RandomForest that memorises household identity; `PurgedGroupKFold` chooses a regularised Ridge that deploys at lower MAE.
+
+[**model_comparison_honest_cv**](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/model_comparison_honest_cv.ipynb) — same BTC data, six candidate models. Once the Deflated Sharpe Ratio corrects for the number of trials, no model clears DSR ≥ 0.95. Reporting no edge is the correct outcome.
+
+[**selection_regret_crypto**](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/selection_regret_crypto.ipynb) — daily BTC/USDT model selection with a frozen 180-bar deployment window. Naive shuffled KFold selects a deep RandomForest that fails badly in the future; `PurgedKFold` selects a heavily regularised Ridge that stays near the honest no-edge baseline.
+
+[**epl_match_prediction**](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/epl_match_prediction.ipynb) — Premier League sports modelling. The honest result is calibration drift across seasons rather than a headline accuracy gap.
+
+## API-coverage examples
+
+[**backtest_overfitting_audit**](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/backtest_overfitting_audit.ipynb) — a seeded Optuna search on BTC/USDT audited end to end with PBO, effective-trial DSR, the minimum backtest length, CPCV backtest paths, and `path_metrics`. It distinguishes a real model-family effect from unreliable selection of one apparent champion.
+
+[**clinical_mortality_physionet**](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/clinical_mortality_physionet.ipynb) — PhysioNet ICU mortality, `PurgedGroupKFold` holding whole patients out.
+
+[**predictive_maintenance_nasa**](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/predictive_maintenance_nasa.ipynb) — NASA C-MAPSS turbofan remaining-useful-life, `WalkForwardSplit` with an expanding training window.
+
+[**precipitation_noaa**](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/precipitation_noaa.ipynb) — NOAA GHCN-Daily rainfall, `PurgedKFold(purge_horizon="2D", embargo="1D")` on a one-day-ahead regression.
+
+[**energy_demand_pjm**](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/energy_demand_pjm.ipynb) — PJM hourly load. The full toolkit: `CombinatorialPurgedCV` + backtest paths + `probabilistic_sharpe_ratio` + `deflated_sharpe_ratio` + `min_track_record_length`. The numerical reproduction of §7.4.1 from *Advances in Financial Machine Learning*.
+
+## Reproducing the full LCL benchmark
+
+The full-population LCL result above is produced offline by `tools/lcl_full_benchmark.py` over the raw ~8 GB corpus. The tool, the shared notebook harness (`examples/_lcl_harness.py`), and the per-subsample CSV summary are documented in the [smart-meter notebook](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/uk_smart_meter_lcl.ipynb) and in the [JOSS paper](https://github.com/eslazarev/purged-cross-validation/blob/main/paper/paper.md). Reproduce with:
+
+```
+python tools/lcl_full_benchmark.py --k 20 --n 60 --seed 0
+```

@@ -1,0 +1,30 @@
+# purgedcv
+
+> scikit-learn-compatible purged and combinatorial cross-validation for time-series and financial machine learning
+
+purgedcv is an MIT-licensed, scikit-learn-compatible Python package for leakage-aware cross-validation on time-series and financial data. Every splitter needs prediction_times (when the prediction is made, sorted) and evaluation_times (when the label is known).
+
+## Start here
+
+- [Home](https://eslazarev.github.io/purged-cross-validation/index.md): What the package does and when you need it
+- [Installation](https://eslazarev.github.io/purged-cross-validation/installation/index.md): pip and conda installation, accepted time inputs
+- [Quickstart](https://eslazarev.github.io/purged-cross-validation/quickstart/index.md): Runnable walkthrough from purge to PBO
+- [Choosing a splitter](https://eslazarev.github.io/purged-cross-validation/choosing-a-splitter/index.md): Which splitter fits which validation question
+- [Common mistakes](https://eslazarev.github.io/purged-cross-validation/common-mistakes/index.md): Typical leakage errors and the messages purgedcv raises
+
+## API reference
+
+- [Overview](https://eslazarev.github.io/purged-cross-validation/api/index.md)
+- [Diagnostics and exceptions](https://eslazarev.github.io/purged-cross-validation/api/diagnostics/index.md)
+- [Statistical metrics](https://eslazarev.github.io/purged-cross-validation/api/metrics/index.md)
+- [Backtest overfitting and Optuna](https://eslazarev.github.io/purged-cross-validation/api/overfitting/index.md)
+- [Backtest paths](https://eslazarev.github.io/purged-cross-validation/api/paths/index.md)
+- [Purge and embargo](https://eslazarev.github.io/purged-cross-validation/api/primitives/index.md)
+- [Splitters](https://eslazarev.github.io/purged-cross-validation/api/splitters/index.md)
+- [Time inputs and utilities](https://eslazarev.github.io/purged-cross-validation/api/time/index.md)
+
+## Background
+
+- [Methodology](https://eslazarev.github.io/purged-cross-validation/methodology/index.md)
+- [Examples](https://eslazarev.github.io/purged-cross-validation/examples/index.md)
+
