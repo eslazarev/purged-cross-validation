@@ -115,6 +115,20 @@ def test_audit_matches_final_indices_yielded_by_split() -> None:
     assert report["final_overlap_fraction"].eq(0.0).all()
 
 
+def test_walk_forward_audit_counts_unavailable_outcomes_at_an_instant_test() -> None:
+    pred = pd.date_range("2024-01-01", periods=4)
+    cv = WalkForwardSplit(
+        1,
+        1,
+        prediction_times=pred,
+        evaluation_times=pred + pd.to_timedelta([1, 3, 1, 0], unit="D"),
+    )
+    report = audit_splitter(cv, np.zeros((4, 1)))
+    assert report["rows_removed_by_purge"].tolist() == [0]
+    assert report["rows_removed_by_finalization"].tolist() == [1]
+    assert report["final_train_size"].tolist() == [2]
+
+
 def test_sliding_window_removals_are_reported_as_finalization() -> None:
     pred, evalu = _times()
     cv = WalkForwardSplit(

@@ -15,6 +15,9 @@ Plan is listed under the published version it shipped in.
 
 ### Fixed
 
+- `WalkForwardSplit` now excludes training outcomes that arrive after the
+  first test prediction even when the first test outcome is immediate.
+  Sliding windows apply the size limit after this check.
 - Mixing timezone-aware PyArrow timestamps with timezone-naive times now
   raises `ValueError` for regular, chunked, and dictionary-encoded arrays. Previously,
   `purge` could keep a training row that overlapped a test row.
