@@ -1,6 +1,7 @@
 """Compare returned indices with a direct interval calculation. No model fitting."""
 
 import argparse
+import sys
 from itertools import combinations
 from pathlib import Path
 
@@ -112,6 +113,12 @@ def splitters(backend, starts, ends):
 def compare(backend, seeds):
     rows = []
     for case, starts, ends in scenarios(seeds):
+        if case == "BTC" and backend == "core":
+            reversals = np.count_nonzero(ends[1:] < ends[:-1])
+            print(
+                f"BTC: later prediction resolved first in {reversals} of {len(ends) - 1} adjacent pairs",
+                file=sys.stderr,
+            )
         masks = {}
         for mode, model, folds in splitters(backend, starts, ends):
             if mode not in masks:
@@ -141,13 +148,30 @@ if __name__ == "__main__":
     )
     parser.add_argument("--seeds", type=int, default=30)
     parser.add_argument(
+        "--check-results",
+        action="store_true",
+        help="Check pinned timeseriescv or QuantOwl BTC counts",
+    )
+    parser.add_argument(
         "--check-btc", type=Path, help="Verify the bundled horizons against a cached CSV"
     )
     args = parser.parse_args()
+    if args.check_results and args.backend not in ("timeseriescv", "quantowl"):
+        parser.error("--check-results requires timeseriescv or quantowl")
     if args.seeds < 1:
         parser.error("--seeds must be positive")
     if args.check_btc:
         np.testing.assert_array_equal(btc_horizons(args.check_btc), np.loadtxt(BTC).ravel())
-    print(
-        compare(args.backend, args.seeds).to_csv(float_format="%.2f", na_rep="unsupported"), end=""
-    )
+    summary = compare(args.backend, args.seeds)
+    print(summary.to_csv(float_format="%.2f", na_rep="unsupported"), end="")
+    if args.check_results:
+        expected = {
+            "timeseriescv": [("walk", "timeseriescv", 0, 0)],
+            "quantowl": [
+                ("cpcv", "quantowl-timestamps", 0, 48),
+                ("cpcv", "quantowl-last-bar", 0, 0),
+            ],
+        }
+        for mode, model, invalid, omitted in expected[args.backend]:
+            counts = summary.loc[("BTC", mode, model), ["invalid", "omitted"]]
+            np.testing.assert_array_equal(counts, [invalid, omitted], err_msg=model)

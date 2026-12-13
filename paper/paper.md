@@ -1,5 +1,5 @@
 ---
-title: "purgedcv: scikit-learn-compatible purged and combinatorial cross-validation for time-series and financial machine learning"
+title: "purgedcv: Constructing and auditing cross-validation splits for delayed outcomes in Python"
 tags:
   - Python
   - machine learning
@@ -15,171 +15,171 @@ authors:
 affiliations:
   - name: Independent Researcher
     index: 1
-date: 20 May 2026
+date: 13 December 2026
 bibliography: paper.bib
 ---
 
 # Summary
 
-`purgedcv` is a Python library that brings leakage-aware cross-validation to
-ordinary scikit-learn workflows. It implements purging and embargoing of
-overlapping labels, expanding and rolling walk-forward validation, purged and
-group-purged k-fold, Combinatorial Purged Cross-Validation (CPCV) with
-backtest-path reconstruction, and the Probabilistic Sharpe Ratio, Deflated
-Sharpe Ratio, and Minimum Track Record Length. Every splitter follows the
-scikit-learn splitter protocol, so it drops into `cross_val_score`,
-`GridSearchCV`, and `Pipeline` without glue code. The package is typed,
-ships `py.typed`, passes `mypy --strict`, and is pinned by 354 tests
-(unit, property-based, doctest, and end-to-end) at 98% line coverage,
-reproducible with `pytest --collect-only -q`.
+A laboratory collects samples on Monday and Tuesday. The first result
+arrives on Friday and the second on Wednesday. Which samples can a
+researcher use to train a model on Thursday? Sorting the samples by
+collection date puts the unavailable result first. Cutting off the
+training data at any one row cannot keep Tuesday and exclude Monday.
 
-The algorithms are not new. They are Marcos López de Prado's, from
-*Advances in Financial Machine Learning* [@lopezdeprado2018afml], with the
-statistical metrics from Bailey and López de Prado [@bailey2012psr;
-@bailey2014dsr]. What `purgedcv` adds is an open, MIT-licensed, maintained,
-sklearn-native implementation checked against the original papers, plus a
-gallery of worked examples on real public data that shows both the dramatic
-failures and the undramatic ones.
+[`purgedcv`](https://doi.org/10.5281/zenodo.20312695) is a Python
+package for researchers who need to make this decision repeatedly
+during cross-validation. It records when a prediction is made and when
+its outcome becomes available. Researchers can use these times to
+construct training and test sets or to check the row indices saved
+by another analysis. For repeated observations, they can also check
+whether any participant appears in both sets.
 
 # Statement of need
 
-k-fold cross-validation assumes the rows are independent. Time-series labels
-are not. A label such as "return over the next twenty bars" overlaps the
-labels of its neighbours, so a shuffled split puts near-duplicates of a test
-point into training and the answer leaks. There is a second, quieter leak
-just after the test window, where serial correlation pulls test-period
-structure back into training. Both make a model look better than it is. This
-is a recognised failure mode in machine learning generally [@kaufman2012] and
-a documented cause of irreproducible results in applied science
-[@mcdermott2021].
+Cross-validation estimates how a model will perform under a particular
+use of the data [@roberts2017cv]. Consider two studies of hospital
+admissions. One asks how a model trained today would perform on future
+admissions. The other asks how well the model transfers to patients
+absent from the training data. A patient can return next week, so the
+first study may allow repeated patients. The second must exclude them.
 
-Researchers need to express label horizons and deployment groups in the split,
-then check that the resulting folds satisfy those constraints. `purgedcv`
-addresses this workflow with label-aware splitters, CPCV path reconstruction,
-and fold diagnostics in a single MIT-licensed package. The splitter interface
-supports use within scikit-learn model selection.
+Both studies need to account for how researchers construct outcomes.
+For example, two admissions a week apart can share much of the same
+30-day follow-up period. Assigning the admissions to separate sets
+can leave the same events in both outcomes. This is one route by which
+information can leak into model evaluation [@kaufman2012]. Researchers
+need to specify which constraints apply and check the resulting rows
+before they interpret a model score.
 
 # State of the field
 
-Related software includes scikit-learn's `TimeSeriesSplit` for ordered splits
-with a sample-count gap, timeseriescv for purged walk-forward and combinatorial
-validation [@timeseriescv2018], and mlfinlab for financial machine-learning
-methods [@mlfinlab2026]. These projects provide useful context for the methods
-implemented here. `purgedcv` focuses on explicit label intervals and group
-constraints, with diagnostics that can also check externally generated splits.
+Scikit-learn [@pedregosa2011sklearn] offers a gap measured in rows
+through `TimeSeriesSplit` and holds out entire groups through
+`GroupKFold`. A fixed gap works well when observations arrive regularly
+and outcomes take the same time to resolve. In a control with 1,000
+daily observations and a 5.5-day horizon, a gap of five rows reproduced
+every eligible training set.
 
-Purging, embargoing, and CPCV come from chapters 7 and 12 of
-@lopezdeprado2018afml. The companion statistics that separate genuine skill
-from selection bias are the Probabilistic and Deflated Sharpe Ratio
-[@bailey2012psr; @bailey2014dsr] and the Probability of Backtest Overfitting
-[@bailey2017pbo], set against the wider multiple-testing problem in empirical
-finance [@harvey2016]. The topic is current, not a 2018 curiosity. A 2024
-study in *Knowledge-Based Systems* compares CPCV against k-fold, purged
-k-fold, and walk-forward and finds it ahead on both backtest-overfitting
-probability and Deflated Sharpe Ratio [@backtestoverfitting2024], and recent
-preprints continue to report leakage from overlapping-label cross-validation
-outside finance [@hiddenleaks2025]. scikit-learn [@pedregosa2011sklearn]
-defines the splitter protocol that `purgedcv` targets so the methods reach
-the practitioners who need them.
+Purging removes training observations whose outcome windows overlap
+test windows [@lopezdeprado2018afml]. Several packages implement this
+idea. [timeseriescv 0.2](https://pypi.org/project/timeseriescv/0.2/)
+accepts prediction and evaluation times. Its walk-forward splits match
+the reference sets in our market example. A later
+[revision](https://github.com/sam31415/timeseriescv/blob/cb04fb6ea7a0b2c15920ca253f882336fe336ba8/timeseriescv/cross_validation.py#L57-L60)
+requires ordered evaluation times, which excludes the laboratory example.
+For combinatorial splits, skfolio [@nicolini2025skfolio] accepts a purge
+size in rows. [QuantOwl](https://github.com/landtml/quantowl/blob/37a17de8f519e7c2dae3d609a3e078c4c83de22e/src/quantowl/cv/_cpcv.py#L254-L256)
+maps timestamps to row positions.
+
+A researcher can combine a group splitter with an interval filter.
+We needed the same checks across splitters and on archived folds.
+Extending the linked timeseriescv revision would require support for
+out-of-order outcomes, participant holdout and an audit interface
+separate from fold construction. In `purgedcv`, researchers can change
+the splitting policy while keeping the audit and model fitting code.
 
 # Software design
 
-The public API maps one to one onto the textbook constructs. `purge` and
-`apply_embargo` are the row-level primitives. `WalkForwardSplit` does
-expanding or rolling chronological validation. `PurgedKFold` and
-`PurgedGroupKFold` purge by label horizon, the latter holding whole groups
-out for entity-level questions. `CombinatorialPurgedCV` with
-`reconstruct_paths` builds the multiple backtest paths of chapter 12.
-`probabilistic_sharpe_ratio`, `deflated_sharpe_ratio`, and
-`min_track_record_length` score the result and are numerically exact to the
-worked example in §7.4.1 of @lopezdeprado2018afml. A `diagnostics` module
-(`compute_overlap_fraction`, `assert_no_temporal_leakage`,
-`assert_groups_disjoint`, `assert_embargo_respected`) turns "trust me" into
-an assertion you can put in a test.
+Each row covers $[p,e)$ from prediction to outcome availability.
+An outcome available at the first test prediction can enter training.
+For a laboratory sample, $e$ is the reporting time. Researchers must
+supply this time because the collection date alone cannot establish it.
 
-Splitters accept timestamps and label horizons rather than a single integer
-gap, so the purge tracks the real label, not a guess. Everything is strictly
-typed and the suite includes property-based tests that check invariants such
-as "no training row's label window overlaps any test label."
+`WalkForwardSplit` restricts training to earlier rows with outcomes
+available by the first test prediction. Combinatorial purged
+cross-validation (CPCV) uses several test blocks in each split.
+It excludes training intervals that intersect the union of the test
+intervals. An observation between two test blocks can survive this
+check. CPCV can also train on later observations, so a researcher
+simulating deployment in chronological order should use walk-forward
+validation.
 
-The implementation deliberately separates interval arithmetic from the
-scikit-learn adapters. Internal helpers normalize prediction, evaluation,
-purge, and embargo windows once; the splitters then compose those primitives
-without duplicating boundary logic. This keeps the simple cases small while
-allowing variable label horizons, rolling or expanding windows, and
-entity-level group holds without replacing the user's estimator workflow.
+Purging and diagnostics share a routine that merges test intervals
+and checks each training row by binary search. Sorting once per split
+avoids storing a matrix of all training and test pairs. A shared defect
+could affect both operations, so the comparison scripts compute the
+reference sets separately.
+
+`PurgedGroupKFold` orders groups by first appearance, holds out whole
+groups and removes time conflicts. If every group shares the same
+follow-up period, these constraints can leave no training data.
+A study of new patients observed concurrently may need only group
+holdout. The research question determines which rule to apply.
+
+The splitters yield index pairs for scikit-learn's `cv` argument.
+The diagnostics `assert_groups_disjoint` and `assert_no_temporal_leakage`
+also accept archived indices. They check identities and intervals
+without refitting a model. Neither detects features computed from
+future measurements.
 
 # Research impact statement
 
-The repository ships a controlled proof and ten notebooks on real public
-data. The point is to show the honest range of outcomes, not only the
-alarming ones.
+An earlier preprint
+[@lazarev2026preprint] describes validation with overlapping prediction
+horizons. The accompanying
+[comparison](https://github.com/eslazarev/purged-cross-validation/tree/fdb2b6d3a335532f5c2dbd9d91ec9499caec10ce/examples/validation)
+tests a separate question. Given the same test rows and an explicit
+eligibility rule, which training rows does each implementation return?
+The scripts compare indices directly, without fitting a model.
 
-The controlled proof builds a target that nothing can predict, then runs
-naive shuffled k-fold next to `PurgedKFold`. Naive scores R² between 0.83 and
-0.91 on noise. `PurgedKFold` removes the label overlap, the score collapses
-below a predict-the-mean baseline, and `compute_overlap_fraction` confirms
-the train/test overlap drops from 100% to 0%. It is deterministic and needs
-no download.
+At each of 980 daily opens starting January 2, 2021, we asked whether
+the Binance BTC/USDT closing price would move at least 5% from the
+previous close within 20 days. We assumed immediate reporting at the
+first qualifying close or the twentieth close. In 148 of 979 adjacent
+pairs, the later prediction resolved first.
 
-Three real datasets reproduce the same failure. On Binance BTC/USDT daily
-bars with a 20-bar forward return, naive shuffled k-fold reports R² of about
-+0.85 for a feature with no economic reason to forecast returns, and
-`PurgedKFold` takes it to about −1.2. On the USGS catalogue, earthquake
-magnitude is unpredictable from past magnitudes by the Gutenberg–Richter law,
-and the empirical autocorrelation here is +0.02. Naive shuffled k-fold still
-prints R² = +0.65; purged (−0.75), blocked (−1.13), and walk-forward (−1.24)
-all return the correct verdict of no skill. The UCI air-quality notebook
-isolates the mechanism. Forecasting mean benzene over the next 72 hours is a
-genuinely solvable task. With three ordinary lag features naive R² is a
-modest 0.07. Add one innocuous cumulative-hour counter and naive R² leaps to
-0.99, while `PurgedKFold` (−1.52) and `WalkForwardSplit` (−0.81) do not
-move. One monotone feature plus overlapping labels plus a shuffled split is
-the whole trick.
+Five consecutive test blocks of 98 rows covered the second half of the
+series. For each split, we counted training rows with unavailable
+outcomes (invalid) and eligible rows left out (omitted). We applied
+no additional safety margin.
 
-The undramatic cases matter as much. On the full Low Carbon London
-smart-meter population [@ukpn_lcl], 4,284 eligible households measured
-offline with confidence intervals by `tools/lcl_full_benchmark.py`, the
-temporal-leakage gap between naive shuffled k-fold and walk-forward is small
-(1.60%, 95% CI 1.27–1.94%). The leak that actually bites is by household:
-scoring on unseen customers is 6.03% worse than the pooled temporal estimate
-(95% CI 4.93–7.12%). The lesson is that which split you need depends on
-what you deploy on, and that an honest pipeline can also report "small gap
-here." In a model-selection notebook on the same BTC data, once the Deflated
-Sharpe Ratio corrects for having tried several models, no model clears
-DSR ≥ 0.95. Reporting no edge is the correct outcome, and the package makes
-it easy to report.
+| Walk-forward method | Invalid | Omitted |
+|:------------------------------------|--------:|--------:|
+| scikit-learn 1.9.1, gap of 5 rows   | 19 | 8 |
+| scikit-learn 1.9.1, gap of 10 rows  | 13 | 27 |
+| scikit-learn 1.9.1, gap of 20 rows  | 0 | 64 |
+| timeseriescv 0.2                     | 0 | 0 |
+| purgedcv 1.0.6                       | 0 | 0 |
 
-The remaining notebooks exercise the rest of the API on their natural
-domains: `PurgedGroupKFold` on PhysioNet ICU mortality
-[@physionet2012goldberger; @physionet2012silva], `WalkForwardSplit` on NASA
-C-MAPSS turbofan remaining-useful-life [@nasa_cmapss], `PurgedKFold` on NOAA
-GHCN-Daily rainfall [@noaa_ghcnd], and the full CPCV plus PSR/DSR/MinTRL
-workflow on PJM electricity load [@pjm_load]. A Premier League match
-prediction notebook adds a low-signal sports example where the honest result
-is calibration drift rather than a headline accuracy gap.
+For CPCV, we tested all ten pairs of five contiguous blocks.
+QuantOwl omitted 48 eligible rows when given the closing timestamps.
+Mapping each close to the last included daily bar gave the same
+training sets as `purgedcv` and the reference rule. This difference
+shows why a comparison must specify how each package treats endpoints.
+
+In a second experiment, 30 participants each made two visits.
+Visits began daily and outcomes took 36 hours. Holding out ten
+participants per split left 36, 32 and 36 training visits after purging.
+For the same test groups, the filters in
+[RiskLabAI 3.2.0](https://pypi.org/project/RiskLabAI/3.2.0/) and
+[mlfinpy 0.1.2](https://pypi.org/project/mlfinpy/0.1.2/) reproduced
+the exact indices from `PurgedGroupKFold`.
+
+Two external projects illustrate different uses.
+[FactorAtlas](https://github.com/karasumikura/FactorAtlas/blob/60833541f49d371510dace923411b302fdc89fee/core/cpcv_eval.py#L32-L55)
+includes a copy of part of version 0.1.12 for combinatorial validation.
+[AegisQuant](https://github.com/raghavbadhwar/AegisQuant/blob/0613dbcc12676264b3ea39e27762f6cf3543be7b/aegis/research_lab/purgedcv_adapter.py#L24-L45)
+offers an optional adapter for `PurgedKFold`.
 
 # AI usage disclosure
 
-Generative AI tools, including OpenAI Codex and ChatGPT in the GPT-5
-family and Anthropic Claude in the Claude 4 family, were used as
-assistants for code review, refactoring suggestions, test scaffolding,
-documentation drafting, copy-editing, and pre-submission checks. The
-author made the design decisions, reviewed and edited all AI-assisted
-changes, and validated the outputs with the unit, property, doctest,
-end-to-end, type-checking, linting, notebook-execution, and benchmark
-checks described above. No AI-generated claim was accepted without
-source or executable verification.
+OpenAI ChatGPT and Codex (GPT-5 family) and Anthropic Claude (Claude 4
+family) assisted with code review, refactoring, test development and
+documentation. Claude Code 2.1.346 assisted with checks of the comparison.
+OpenAI Codex (GPT-6) assisted with the comparison scripts, manuscript
+drafting, reference checks and reproduction of the results. Checks
+included automated tests, reconstruction of the market horizons from
+daily prices and comparisons against explicit eligibility rules.
+
+<!-- Before submission, obtain the author's confirmation of tool versions,
+human review, editing and validation of all outputs, and design decisions. -->
 
 # Acknowledgements
 
-This work uses open datasets from UK Power Networks and the London Datastore
-[@ukpn_lcl], the U.S. Geological Survey [@usgs_catalog], the UCI Machine
-Learning Repository [@devito2008airquality], NOAA NCEI [@noaa_ghcnd], the
-NASA Prognostics Center of Excellence [@nasa_cmapss], PhysioNet
-[@physionet2012goldberger; @physionet2012silva], PJM Interconnection
-[@pjm_load], and Binance market data via the `pricehub` package
-[@binance_pricehub]. The methods implemented here are due to López de Prado,
-Bailey, and colleagues; any errors in the implementation are mine.
+I thank the [pyOpenSci reviewers and editors](https://github.com/pyOpenSci/software-submission/issues/348)
+and the project contributors for testing the software, reporting errors
+and improving the examples. Chen-Yang Su contributed
+[time zone validation](https://github.com/eslazarev/purged-cross-validation/pull/54).
 
 # References

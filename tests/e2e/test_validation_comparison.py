@@ -16,8 +16,9 @@ def run_example(*args: str) -> str:
 
 
 @pytest.mark.e2e
-def test_windows_comparison() -> None:
+def test_windows_comparison(capfd: pytest.CaptureFixture[str]) -> None:
     output = run_example("windows.py", "--seeds", "2")
+    assert "later prediction resolved first in 148 of 979 adjacent pairs" in capfd.readouterr().err
     rows = {(r["case"], r["mode"], r["model"]): r for r in csv.DictReader(io.StringIO(output))}
     for case in ("fixed", "touch", "variable", "irregular", "BTC"):
         for mode in ("walk", "cpcv"):
@@ -28,9 +29,11 @@ def test_windows_comparison() -> None:
                 == ("2" if case in ("variable", "irregular") else "1")
             )
             assert float(row["invalid"]) == float(row["omitted"]) == 0
-    assert float(rows["fixed", "walk", "sklearn-5"]["omitted"]) == 0
-    assert float(rows["BTC", "walk", "sklearn-5"]["invalid"]) == 19
-    assert float(rows["BTC", "walk", "sklearn-20"]["omitted"]) == 64
+    fixed = rows["fixed", "walk", "sklearn-5"]
+    assert float(fixed["invalid"]) == float(fixed["omitted"]) == 0
+    for gap, expected in [(5, (19, 8)), (10, (13, 27)), (20, (0, 64))]:
+        row = rows["BTC", "walk", f"sklearn-{gap}"]
+        assert (float(row["invalid"]), float(row["omitted"])) == expected
 
 
 @pytest.mark.e2e
