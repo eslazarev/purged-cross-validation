@@ -1169,9 +1169,9 @@ helpers below raise the documented exceptions when a constraint is violated.</p>
 <p>The report consumes the same candidate → purge → embargo → final pipeline
 as <a class="autorefs autorefs-internal" title="split" href="../splitters/#purgedcv.BaseTemporalSplitter.split"><code>BaseTemporalSplitter.split</code></a>; purge and embargo counts therefore
 come from the actual intermediate index arrays rather than being inferred
-from the final split. Sliding walk-forward truncation is implemented by
-the finalization stage and therefore appears in
-<code>rows_removed_by_finalization</code>. If a custom finalization hook introduces
+from the final split. For walk-forward splits, <code>rows_removed_by_finalization</code>
+counts any remaining unavailable outcomes and rows beyond the sliding
+window limit. If a custom finalization hook introduces
 indices, <code>rows_added_by_finalization</code> reports them separately.</p>
 <p><code>candidate_overlap_fraction</code> is the fraction of candidate training rows
 whose label horizons overlap the test horizons after applying the

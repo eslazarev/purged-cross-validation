@@ -12,7 +12,7 @@ audit_splitter(cv: BaseTemporalSplitter, X: NDArrayAny | DataFrame) -> pd.DataFr
 
 Return a non-raising, per-fold report for a temporal splitter.
 
-The report consumes the same candidate → purge → embargo → final pipeline as BaseTemporalSplitter.split; purge and embargo counts therefore come from the actual intermediate index arrays rather than being inferred from the final split. Sliding walk-forward truncation is implemented by the finalization stage and therefore appears in `rows_removed_by_finalization`. If a custom finalization hook introduces indices, `rows_added_by_finalization` reports them separately.
+The report consumes the same candidate → purge → embargo → final pipeline as BaseTemporalSplitter.split; purge and embargo counts therefore come from the actual intermediate index arrays rather than being inferred from the final split. For walk-forward splits, `rows_removed_by_finalization` counts any remaining unavailable outcomes and rows beyond the sliding window limit. If a custom finalization hook introduces indices, `rows_added_by_finalization` reports them separately.
 
 `candidate_overlap_fraction` is the fraction of candidate training rows whose label horizons overlap the test horizons after applying the splitter's `purge_horizon` padding. For non-empty candidates it equals `rows_removed_by_purge / candidate_train_size`; empty candidates report zero. compute_overlap_fraction reproduces it only when given the same pre-purge candidate indices and purge horizon — indices returned by `cv.split()` are already final. `final_overlap_fraction` repeats the measure on final training rows and should be zero for a clean splitter.
 

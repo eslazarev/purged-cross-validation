@@ -2430,6 +2430,9 @@ Plan is listed under the published version it shipped in.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><code>WalkForwardSplit</code> now excludes training outcomes that arrive after the
+  first test prediction even when the first test outcome is immediate.
+  Sliding windows apply the size limit after this check.</li>
 <li>Mixing timezone-aware PyArrow timestamps with timezone-naive times now
   raises <code>ValueError</code> for regular, chunked, and dictionary-encoded arrays. Previously,
   <code>purge</code> could keep a training row that overlapped a test row.</li>

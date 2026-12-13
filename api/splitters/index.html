@@ -1674,10 +1674,10 @@ rows, while the original splitter keeps its one-day horizons:</p>
 
 
         <p>Walk-forward CV with sliding or expanding training window.</p>
-<p>For <code>window="expanding"</code> and zero purge/embargo, this matches
-<a href="https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html"><code>sklearn.model_selection.TimeSeriesSplit</code></a>. For
-<code>window="sliding"</code>, the training window has a fixed maximum length
-(the most recent <code>train_size</code> samples before the test fold).</p>
+<p>Training uses only earlier rows whose outcomes are available by the
+first test prediction. An outcome available exactly then is eligible
+unless extra purge padding excludes it. This rule also applies when
+the first test outcome is immediate.</p>
 <p>Post-test embargo parameters are accepted for API consistency with the
 other temporal splitters, but they cannot remove rows here: every
 candidate training index is strictly before the test fold. Use
@@ -1779,10 +1779,8 @@ integer when <code>window='sliding'</code>.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p><code>"expanding"</code> (default) uses all pre-test data as
-training; matches <a href="https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html"><code>sklearn.model_selection.TimeSeriesSplit</code></a>
-when purge is zero. <code>"sliding"</code> caps each training set at
-the most recent <code>train_size</code> rows after purge.</p>
+                <p><code>"expanding"</code> (default) uses all eligible pre-test rows.
+<code>"sliding"</code> keeps the most recent <code>train_size</code> eligible rows.</p>
               </div>
             </td>
             <td>
