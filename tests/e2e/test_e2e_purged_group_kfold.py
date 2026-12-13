@@ -18,6 +18,19 @@ from purgedcv.exceptions import GroupLeakageError
 
 
 @pytest.mark.e2e
+def test_group_folds_follow_first_appearance() -> None:
+    times = pd.date_range("2024-01-01", periods=6)
+    cv = PurgedGroupKFold(
+        n_splits=3,
+        prediction_times=times,
+        evaluation_times=times + pd.Timedelta(hours=1),
+        groups=[8, 3, 5, 3, 8, 5],
+    )
+    folds = cv.split(np.zeros((len(times), 1)))
+    assert [test.tolist() for _, test in folds] == [[0, 4], [1, 3], [2, 5]]
+
+
+@pytest.mark.e2e
 def test_group_labels_keep_python_datetime_equality() -> None:
     first = datetime(2024, 11, 3, 1, 30, tzinfo=ZoneInfo("America/New_York"))
     groups = [first, first.replace(fold=1), datetime(2024, 11, 4, tzinfo=UTC)]

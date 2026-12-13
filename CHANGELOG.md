@@ -11,6 +11,8 @@ Plan is listed under the published version it shipped in.
 
 ### Added
 
+- The BTC comparison reports how often a later prediction resolves first.
+  It writes this count to stderr to keep the CSV output unchanged.
 - Two [splitter comparisons](https://github.com/eslazarev/purged-cross-validation/blob/main/docs/splitter-comparison.md) check which training rows have known outcomes and whether participants cross fold boundaries.
 
 ### Fixed

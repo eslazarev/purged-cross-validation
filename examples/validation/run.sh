@@ -15,9 +15,9 @@ quantowl='quantowl @ git+https://github.com/landtml/quantowl.git@37a17de8f519e7c
 timeseries='timeseriescv @ git+https://github.com/sam31415/timeseriescv.git@cb04fb6ea7a0b2c15920ca253f882336fe336ba8'
 common python "$windows"
 common --with skfolio==1.16.3 python "$windows" skfolio
-common --with timeseriescv==0.2 python "$windows" timeseriescv
+common --with timeseriescv==0.2 python "$windows" timeseriescv --check-results
 common --with "$timeseries" python "$windows" timeseriescv-git
-common --with "$quantowl" python "$windows" quantowl
+common --with "$quantowl" python "$windows" quantowl --check-results
 common python "$groups"
 common --with "$quantowl" python "$groups" quantowl
 run --with RiskLabAI==3.2.0 --with scikit-learn==1.10.0 python "$groups" risklabai
