@@ -18,6 +18,25 @@ from purgedcv.diagnostics import (
 
 
 @pytest.mark.e2e
+@pytest.mark.parametrize("sliding", [False, True])
+def test_instant_test_outcome_still_requires_known_training_outcomes(sliding: bool) -> None:
+    pred = pd.date_range("2024-01-01", periods=8)
+    evalu = pred[[1, 2, 4, 5, 4, 6, 6, 7]]
+    cv = WalkForwardSplit(
+        n_splits=2,
+        test_size=2,
+        prediction_times=pred,
+        evaluation_times=evalu,
+        window="sliding" if sliding else "expanding",
+        train_size=2 if sliding else None,
+    )
+    first, second = cv.split(np.zeros((8, 1)))
+    # Row 2 resolves at the cutoff. Row 3 resolves between the two test predictions.
+    assert first[0].tolist() == ([1, 2] if sliding else [0, 1, 2])
+    assert second[0].tolist() == ([4, 5] if sliding else [0, 1, 2, 3, 4, 5])
+
+
+@pytest.mark.e2e
 def test_user_story_walk_forward_with_purge_and_embargo() -> None:
     """A researcher with 5-day labels and a 1-day embargo runs walk-forward
     CV. Every fold must satisfy the diagnostics."""

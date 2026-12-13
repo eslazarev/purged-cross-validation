@@ -139,9 +139,9 @@ def audit_splitter(
     The report consumes the same candidate → purge → embargo → final pipeline
     as [`BaseTemporalSplitter.split`][purgedcv.BaseTemporalSplitter.split]; purge and embargo counts therefore
     come from the actual intermediate index arrays rather than being inferred
-    from the final split. Sliding walk-forward truncation is implemented by
-    the finalization stage and therefore appears in
-    ``rows_removed_by_finalization``. If a custom finalization hook introduces
+    from the final split. For walk-forward splits, ``rows_removed_by_finalization``
+    counts any remaining unavailable outcomes and rows beyond the sliding
+    window limit. If a custom finalization hook introduces
     indices, ``rows_added_by_finalization`` reports them separately.
 
     ``candidate_overlap_fraction`` is the fraction of candidate training rows
