@@ -100,6 +100,8 @@ and [Common mistakes](https://eslazarev.github.io/purged-cross-validation/common
 - [Does it actually catch leakage?](#does-it-actually-catch-leakage)
 - [Does an honest CV deploy better?](#does-an-honest-cv-deploy-better)
 - [What about a market with no real edge?](#what-about-a-market-with-no-real-edge)
+- [Splitter comparison](#splitter-comparison)
+- [External integrations](#external-integrations)
 - [Example notebooks](#example-notebooks)
 - [Quickstart](#quickstart)
   - [1. The core primitive: `purge`](#1-the-core-primitive-purge)
@@ -179,6 +181,22 @@ On a task where no honest model has predictive power (daily BTC/USDT 2021-2023 w
 Both strategies lose money over the sideways-down deployment window; the naive pick loses three to five times more per unit of risk. Direction stable across 5 seeds. The library's value on a no-edge market is loss avoidance rather than gain.
 
 ![Honest CV avoids the overfitter on crypto: cumulative log-return curves for naive-selected RandomForest, PurgedKFold-selected Ridge, and buy-and-hold over a 180-bar held-out window.](https://raw.githubusercontent.com/eslazarev/purged-cross-validation/main/.github/images/selection_regret_crypto.png)
+
+## Splitter comparison
+
+A forecast made on Tuesday can resolve before one made on Monday.
+Which rows can you use for training on Wednesday?
+The [splitter comparison](docs/splitter-comparison.md) checks the actual indices
+against the time each answer became available. A second experiment checks
+whether two visits by the same participant can cross the split.
+
+## External integrations
+
+- [FactorAtlas](https://github.com/karasumikura/FactorAtlas/blob/60833541f49d371510dace923411b302fdc89fee/core/cpcv_eval.py#L32-L55)
+  uses a [vendored subset of purgedcv](https://github.com/karasumikura/FactorAtlas/blob/60833541f49d371510dace923411b302fdc89fee/README.md#L165-L170)
+  to split panel data for factor evaluation.
+- [AegisQuant](https://github.com/raghavbadhwar/AegisQuant/blob/0613dbcc12676264b3ea39e27762f6cf3543be7b/aegis/research_lab/purgedcv_adapter.py#L24-L45)
+  provides an optional adapter that calls `PurgedKFold` and returns train and test indices.
 
 ## Example notebooks
 

@@ -82,6 +82,7 @@ nav:
       - Time inputs and utilities: api/time.md
   - Architecture: architecture.md
   - Examples: examples.md
+  - Splitter comparison: splitter-comparison.md
   - Methodology: methodology.md
   - Changelog: changelog.md
 
