@@ -18,10 +18,10 @@ WindowMode = Literal["sliding", "expanding"]
 class WalkForwardSplit(BaseTemporalSplitter):
     """Walk-forward CV with sliding or expanding training window.
 
-    For ``window="expanding"`` and zero purge/embargo, this matches
-    [`sklearn.model_selection.TimeSeriesSplit`](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html). For
-    ``window="sliding"``, the training window has a fixed maximum length
-    (the most recent ``train_size`` samples before the test fold).
+    Training uses only earlier rows whose outcomes are available by the
+    first test prediction. An outcome available exactly then is eligible
+    unless extra purge padding excludes it. This rule also applies when
+    the first test outcome is immediate.
 
     Post-test embargo parameters are accepted for API consistency with the
     other temporal splitters, but they cannot remove rows here: every
@@ -72,10 +72,8 @@ class WalkForwardSplit(BaseTemporalSplitter):
                 spanning more than 100 rows.
                 Must be ``None`` when ``window='expanding'`` and a positive
                 integer when ``window='sliding'``.
-            window: ``"expanding"`` (default) uses all pre-test data as
-                training; matches [`sklearn.model_selection.TimeSeriesSplit`](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html)
-                when purge is zero. ``"sliding"`` caps each training set at
-                the most recent ``train_size`` rows after purge.
+            window: ``"expanding"`` (default) uses all eligible pre-test rows.
+                ``"sliding"`` keeps the most recent ``train_size`` eligible rows.
             prediction_times: Per-sample prediction times for the dataset.
                 Bound at construction so [`split`][purgedcv.BaseTemporalSplitter.split] matches the sklearn
                 signature.
@@ -164,11 +162,12 @@ class WalkForwardSplit(BaseTemporalSplitter):
         train_idx: NDArrayAny,
         test_idx: NDArrayAny,
     ) -> NDArrayAny:
-        """Trim the post-purge train set for sliding-window semantics.
-
-        ``test_idx`` is accepted as part of the shared finalization hook; the
-        walk-forward window depends only on the already ordered train rows.
-        """
+        """Enforce outcome availability before limiting the sliding window."""
+        first = test_idx[0]
+        cutoff = self._prediction_times[first]
+        # An empty first test interval cannot purge outcomes that arrive too late.
+        if self._evaluation_times[first] == cutoff:
+            train_idx = train_idx[self._evaluation_times[train_idx] <= cutoff]
         if self.window == "sliding" and self.train_size is not None:
             return train_idx[-self.train_size :]
         return train_idx
