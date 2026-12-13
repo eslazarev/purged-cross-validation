@@ -9,6 +9,10 @@ Plan is listed under the published version it shipped in.
 
 ## [Unreleased]
 
+### Added
+
+- Two [splitter comparisons](https://github.com/eslazarev/purged-cross-validation/blob/main/docs/splitter-comparison.md) check which training rows have known outcomes and whether participants cross fold boundaries.
+
 ### Fixed
 
 - Mixing timezone-aware PyArrow timestamps with timezone-naive times now
