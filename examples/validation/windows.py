@@ -11,6 +11,31 @@ from sklearn.model_selection import TimeSeriesSplit
 
 BTC = Path(__file__).with_name("btc_horizons.txt")
 
+# Sweep every possible BTC gap or purge width up to the 20-day outcome limit.
+BTC_PURGE_WIDTHS = range(21)
+
+# Invalid and omitted counts from docs/splitter-comparison.md with the run.sh pins.
+# The minimum applies only to these BTC test blocks. A 19-row gap covers the 20-day horizon.
+SKFOLIO_MIN_CLEAN_WIDTH = 14
+EXPECTED_BTC = {
+    "timeseriescv": [("walk", "timeseriescv", 0, 0), ("cpcv", "timeseriescv", 14, 181)],
+    "skfolio": [
+        ("cpcv", "skfolio-5", 42, 21),
+        ("cpcv", "skfolio-10", 12, 111),
+        ("cpcv", f"skfolio-{SKFOLIO_MIN_CLEAN_WIDTH - 1}", 3, 174),
+        ("cpcv", f"skfolio-{SKFOLIO_MIN_CLEAN_WIDTH}", 0, 195),
+        ("cpcv", "skfolio-19", 0, 315),
+        ("cpcv", "skfolio-20", 0, 339),
+    ],
+    "quantowl": [
+        ("cpcv", "quantowl-timestamps", 0, 48),
+        ("cpcv", "quantowl-last-bar", 0, 0),
+    ],
+}
+
+# One-based test block pairs with nonzero (invalid, omitted) counts in timeseriescv 0.2.
+EXPECTED_BTC_TIMESERIESCV_ERRORS = {(2, 4): (0, 181), (2, 5): (7, 0), (3, 5): (7, 0)}
+
 
 def btc_horizons(path):
     """Days to first 5% move in daily closes, capped at 20, from the prior close."""
@@ -57,7 +82,7 @@ def reference(starts, ends, mode):
 def score(folds, expected):
     """Count row-fold occurrences. Reject missing, repeated or mismatched test folds."""
     remaining = expected.copy()
-    invalid = omitted = 0
+    counts = {}
     for train, test in folds:
         key = tuple(np.sort(np.asarray(test).ravel()))
         allowed = remaining.pop(key)
@@ -68,14 +93,13 @@ def score(folds, expected):
         used[train] = True
         if used.sum() != len(train):
             raise ValueError("Duplicate training indices")
-        invalid += int((used & ~allowed).sum())
-        omitted += int((allowed & ~used).sum())
+        counts[key] = (int((used & ~allowed).sum()), int((allowed & ~used).sum()))
     if remaining:
         raise ValueError("Missing folds")
-    return invalid, omitted
+    return counts
 
 
-def splitters(backend, starts, ends):
+def splitters(backend, starts, ends, purge_widths):
     x = pd.DataFrame({"row": np.arange(len(starts))}, index=starts)
     pred = pd.Series(starts, index=starts)
     labels = pd.Series(ends, index=starts)
@@ -83,7 +107,7 @@ def splitters(backend, starts, ends):
         from purgedcv import CombinatorialPurgedCV, WalkForwardSplit
 
         times = dict(prediction_times=pred, evaluation_times=labels)
-        for gap in (5, 10, 20):
+        for gap in purge_widths:
             cv = TimeSeriesSplit(5, test_size=len(x) // 10, gap=gap)
             yield "walk", f"sklearn-{gap}", cv.split(x)
         yield "walk", "purgedcv", WalkForwardSplit(5, len(x) // 10, **times).split(x)
@@ -91,7 +115,7 @@ def splitters(backend, starts, ends):
     elif backend == "skfolio":
         from skfolio.model_selection import CombinatorialPurgedCV
 
-        for size in (5, 10, 20):
+        for size in purge_widths:
             cv = CombinatorialPurgedCV(n_folds=5, n_test_folds=2, purged_size=size)
             yield "cpcv", f"skfolio-{size}", cv.split(x)
     elif backend == "quantowl":
@@ -110,35 +134,78 @@ def splitters(backend, starts, ends):
             yield mode, backend, cv.split(x, pred_times=pred, eval_times=labels)
 
 
+def report_btc_reference(ends, masks):
+    reversals = np.count_nonzero(ends[1:] < ends[:-1])
+    print(
+        f"BTC: later prediction resolved first in {reversals} of {len(ends) - 1} adjacent pairs",
+        file=sys.stderr,
+    )
+    for mode, folds in masks.items():
+        eligible = sum(np.count_nonzero(mask) for mask in folds.values())
+        print(f"BTC {mode}: {eligible} eligible row-fold pairs", file=sys.stderr)
+
+
+def report_btc_timeseriescv(counts):
+    # Each CPCV test set contains two equal blocks in chronological order.
+    errors = {}
+    for test, (invalid, omitted) in sorted(counts.items()):
+        width = len(test) // 2
+        pair = (int(test[0] // width + 1), int(test[width] // width + 1))
+        print(f"BTC timeseriescv {pair}: invalid={invalid} omitted={omitted}", file=sys.stderr)
+        if invalid or omitted:
+            errors[pair] = (invalid, omitted)
+    return errors
+
+
+def check_btc_counts(backend, summary, block_errors):
+    if backend == "skfolio":
+        # Every width below the observed minimum must leave overlaps.
+        for width in range(SKFOLIO_MIN_CLEAN_WIDTH):
+            invalid = summary.loc[("BTC", "cpcv", f"skfolio-{width}"), "invalid"]
+            if not invalid > 0:
+                raise AssertionError(f"Expected overlaps for skfolio-{width}, got {invalid}")
+    for mode, model, invalid, omitted in EXPECTED_BTC[backend]:
+        counts = summary.loc[("BTC", mode, model), ["invalid", "omitted"]]
+        np.testing.assert_array_equal(counts, [invalid, omitted], err_msg=f"BTC {mode} {model}")
+    if backend == "timeseriescv":
+        np.testing.assert_equal(
+            block_errors, EXPECTED_BTC_TIMESERIESCV_ERRORS, err_msg="BTC timeseriescv blocks"
+        )
+
+
 def compare(backend, seeds):
+    """Return a summary DataFrame and BTC block errors. Send diagnostics to stderr."""
     rows = []
+    block_errors = {}
     for case, starts, ends in scenarios(seeds):
-        if case == "BTC" and backend == "core":
-            reversals = np.count_nonzero(ends[1:] < ends[:-1])
-            print(
-                f"BTC: later prediction resolved first in {reversals} of {len(ends) - 1} adjacent pairs",
-                file=sys.stderr,
-            )
         masks = {}
-        for mode, model, folds in splitters(backend, starts, ends):
+        purge_widths = BTC_PURGE_WIDTHS if case == "BTC" else (5, 10, 20)
+        for mode, model, folds in splitters(backend, starts, ends, purge_widths):
             if mode not in masks:
                 masks[mode] = reference(starts, ends, mode)
             try:
-                invalid, omitted = score(folds, masks[mode])
+                counts = score(folds, masks[mode])
             except ValueError as exc:
                 if backend != "timeseriescv-git" or str(exc) != "eval_times should be sorted":
                     raise
                 invalid = omitted = np.nan
+            else:
+                if (case, model, mode) == ("BTC", "timeseriescv", "cpcv"):
+                    block_errors = report_btc_timeseriescv(counts)
+                invalid, omitted = np.sum(list(counts.values()), axis=0)
             rows.append((case, mode, model, invalid, omitted))
+        # Only core prints the common reference counts, once per run.sh invocation.
+        if case == "BTC" and backend == "core":
+            report_btc_reference(ends, masks)
     results = pd.DataFrame(rows, columns=["case", "mode", "model", "invalid", "omitted"])
     totals = results.groupby(["case", "mode", "model"])
     summary = totals[["invalid", "omitted"]].mean()
     summary["accepted"] = totals["invalid"].count()
     summary["runs"] = totals.size()
-    return summary
+    return summary, block_errors
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "backend",
@@ -148,30 +215,31 @@ if __name__ == "__main__":
     )
     parser.add_argument("--seeds", type=int, default=30)
     parser.add_argument(
-        "--check-results",
+        "--check-btc-counts",
         action="store_true",
-        help="Check pinned timeseriescv or QuantOwl BTC counts",
+        help="Check BTC output counts for versions pinned in examples/validation/run.sh",
     )
     parser.add_argument(
         "--check-btc", type=Path, help="Verify the bundled horizons against a cached CSV"
     )
-    args = parser.parse_args()
-    if args.check_results and args.backend not in ("timeseriescv", "quantowl"):
-        parser.error("--check-results requires timeseriescv or quantowl")
+    args = parser.parse_args(argv)
+    if args.check_btc_counts and args.backend not in EXPECTED_BTC:
+        parser.error("--check-btc-counts requires one of: " + ", ".join(EXPECTED_BTC))
     if args.seeds < 1:
         parser.error("--seeds must be positive")
     if args.check_btc:
         np.testing.assert_array_equal(btc_horizons(args.check_btc), np.loadtxt(BTC).ravel())
-    summary = compare(args.backend, args.seeds)
-    print(summary.to_csv(float_format="%.2f", na_rep="unsupported"), end="")
-    if args.check_results:
-        expected = {
-            "timeseriescv": [("walk", "timeseriescv", 0, 0)],
-            "quantowl": [
-                ("cpcv", "quantowl-timestamps", 0, 48),
-                ("cpcv", "quantowl-last-bar", 0, 0),
-            ],
-        }
-        for mode, model, invalid, omitted in expected[args.backend]:
-            counts = summary.loc[("BTC", mode, model), ["invalid", "omitted"]]
-            np.testing.assert_array_equal(counts, [invalid, omitted], err_msg=model)
+    summary, block_errors = compare(args.backend, args.seeds)
+    print(summary.to_csv(float_format="%.2f", na_rep="unsupported"), end="", flush=True)
+    if args.check_btc_counts:
+        check_btc_counts(args.backend, summary, block_errors)
+    if args.backend == "timeseriescv-git":
+        for mode in ("walk", "cpcv"):
+            if summary.loc[("BTC", mode, args.backend), "accepted"] != 0:
+                raise AssertionError(
+                    f"Expected the pinned timeseriescv revision to reject BTC {mode}"
+                )
+
+
+if __name__ == "__main__":
+    main()

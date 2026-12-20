@@ -21,11 +21,32 @@ python examples/validation/groups.py
 For the full comparison, install Git and [uv](https://docs.astral.sh/uv/).
 The [runner](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/validation/run.sh)
 uses Python 3.12 and downloads packages into isolated environments. It reads
-purgedcv from the checkout. The results below use purgedcv 1.0.6.
+purgedcv from the checkout. The results below use the library code from
+[commit d96f1de](https://github.com/eslazarev/purged-cross-validation/commit/d96f1de1d5ffa01dab349a674e6795861b8a5e36).
+Use the comparison scripts from the same checkout as this document.
 
 ```bash
 sh examples/validation/run.sh
 ```
+
+On Python 3.12, CI runs a shorter comparison after coverage and documentation.
+To run it locally, use this command.
+
+```bash
+sh examples/validation/run.sh --check-btc-counts
+```
+
+This run uses one synthetic seed and the same BTC data as the full run.
+It checks skfolio, timeseriescv 0.2 and QuantOwl against the BTC counts
+below. It also runs the participant example with scikit-learn 1.9.1.
+Only the full run checks the Git revision of timeseriescv and the
+participant examples for QuantOwl, RiskLabAI and mlfinpy.
+To include the shorter comparison in local pytest runs, set `PURGEDCV_CHECK_COMPARISONS=1`.
+
+The runner pins the package versions. For skfolio, timeseriescv 0.2 and
+QuantOwl, `windows.py` accepts `--check-btc-counts` to verify the output.
+Use `--check-btc` with a CSV file to verify the input horizons.
+The timeseriescv 0.2 run prints the counts for all ten block pairs to stderr.
 
 ## When does each answer become available?
 
@@ -75,11 +96,30 @@ to cache daily spot bars from January 1, 2021 through September 28, 2023. Then r
 python examples/validation/windows.py --check-btc examples/data/btcusdt_1d_binance_spot_2021_2023.csv
 ```
 
-These counts cover ten CPCV splits of the same 980 rows.
+For BTC, the script tries every gap and purge size from 0 through 20 rows.
+It reports eligible row-fold pairs on stderr. A row counts once for each
+split in which the reference rule allows it.
+
+Across five walk-forward splits, 3,394 of 3,430 earlier row-fold pairs
+qualify. Without a gap, training includes all 36 unavailable outcomes.
+A gap of 19 puts the last training prediction 20 days before the first
+test prediction. With one row per day and immediate reporting at the
+close, this guarantees that even the longest outcome window has ended.
+A gap of 19 drops 59 eligible pairs. A gap of 20 drops 64 (1.9%).
+
+Across ten CPCV splits, 5,739 pairs qualify. A purge of 19 rows on each
+side of a test block drops 315 eligible pairs (5.5%). A purge of 20
+drops 339 (5.9%). In hindsight, 14 rows suffice for these particular
+blocks and drop 195 pairs (3.4%). A different set of outcomes could
+require a larger purge.
 
 | CPCV implementation | Invalid | Omitted |
 | --- | ---: | ---: |
 | skfolio 1.16.3, purged_size 5 | 42 | 21 |
+| skfolio 1.16.3, purged_size 10 | 12 | 111 |
+| skfolio 1.16.3, purged_size 13 | 3 | 174 |
+| skfolio 1.16.3, purged_size 14 | 0 | 195 |
+| skfolio 1.16.3, purged_size 19 | 0 | 315 |
 | skfolio 1.16.3, purged_size 20 | 0 | 339 |
 | timeseriescv 0.2 | 14 | 181 |
 | QuantOwl, close timestamps | 0 | 48 |
@@ -89,6 +129,14 @@ These counts cover ten CPCV splits of the same 980 rows.
 [QuantOwl](https://github.com/landtml/quantowl/blob/37a17de8f519e7c2dae3d609a3e078c4c83de22e/src/quantowl/cv/_cpcv.py#L254-L256)
 maps end times to positions. Mapping each answer to the last bar that
 started before it arrived aligns the two conventions on these data.
+
+In timeseriescv 0.2, the embargo function uses the block end in the full
+series as a slice position in the list of test indices. This can include
+the second block when computing the first block's last outcome time.
+For blocks 2 and 4 (numbered from 1), the filter then removes 181
+eligible rows between the blocks. When the first allowed training index
+reaches the series length, the function skips the filter altogether.
+This leaves seven invalid rows for each of the pairs (2, 5) and (3, 5).
 
 The [GitHub revision of timeseriescv](https://github.com/sam31415/timeseriescv/blob/cb04fb6ea7a0b2c15920ca253f882336fe336ba8/timeseriescv/cross_validation.py#L57-L60)
 includes an [embargo fix](https://github.com/sam31415/timeseriescv/pull/8)
@@ -100,7 +148,9 @@ The 0.2 row refers only to the PyPI release.
 
 [The group experiment](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/validation/groups.py)
 assigns two visits to each of 30 participants. Visits start daily and each
-label takes 36 hours to resolve. Two swaps put repeat visits across block boundaries.
+label takes 36 hours to resolve. Each 20-day block repeats a sequence of
+ten distinct participants twice. Each block starts with a new set of ten.
+We swap the IDs on days 17 and 25, then on days 37 and 45 (day 1 is the first visit).
 
 The three entries in each cell correspond to the three folds. These splitters
 choose different test sets. The counts show which constraints each enforces.

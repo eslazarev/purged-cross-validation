@@ -12,11 +12,19 @@ Plan is listed under the published version it shipped in.
 ### Added
 
 - The BTC comparison reports how often a later prediction resolves first.
-  It writes this count to stderr to keep the CSV output unchanged.
+  It also reports eligible row-fold counts on stderr and tests gaps and
+  purge sizes from 0 through 20 rows. The CSV columns stay the same.
+- `windows.py --check-btc-counts` verifies the published skfolio,
+  timeseriescv and QuantOwl results.
+  The timeseriescv comparison reports counts for each BTC test block pair.
+  CI checks these results and the GroupKFold counts on Python 3.12.
 - Two [splitter comparisons](https://github.com/eslazarev/purged-cross-validation/blob/main/docs/splitter-comparison.md) check which training rows have known outcomes and whether participants cross fold boundaries.
 
 ### Fixed
 
+- The LCL example links to the benchmark summary and explains that the
+  results cover 20 samples of 60 households each. The reproduction command
+  includes the required `--raw-dir` argument.
 - `WalkForwardSplit` now excludes training outcomes that arrive after the
   first test prediction even when the first test outcome is immediate.
   Sliding windows apply the size limit after this check.

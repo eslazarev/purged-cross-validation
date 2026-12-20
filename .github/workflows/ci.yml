@@ -139,6 +139,14 @@ jobs:
       - name: Mkdocs build (strict)
         run: mkdocs build --strict
 
+      - name: Check pinned comparisons after coverage and documentation
+        if: matrix.python-version == '3.12'
+        env:
+          PURGEDCV_CHECK_COMPARISONS: "1"
+        run: |
+          python -m pip install uv==0.6.5
+          pytest -q tests/e2e/test_validation_comparison.py::test_pinned_comparisons
+
   # Validate the citation metadata and guard against version drift. Runs
   # once (not across the Python matrix) because it is a static-file check.
   citation:

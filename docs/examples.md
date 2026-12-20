@@ -113,7 +113,8 @@ reports results for 20 samples of 60 households each. The
 [smart-meter notebook](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/uk_smart_meter_lcl.ipynb)
 explains the sampling procedure. To reproduce the results offline, run
 the following command with the raw LCL data (about 8 GB).
+Set `LCL_RAW_DIR` to the directory containing the CSV files.
 
 ```bash
-python tools/lcl_full_benchmark.py --k 20 --n 60 --seed 0
+python tools/lcl_full_benchmark.py --raw-dir "${LCL_RAW_DIR:?Set LCL_RAW_DIR}" --k 20 --n 60 --seed 0
 ```
