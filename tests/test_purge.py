@@ -291,7 +291,7 @@ class TestZeroLengthLabels:
         np.testing.assert_array_equal(purge(train_idx, test_idx, pred, evalu), train_idx)
         assert_no_temporal_leakage(train_idx, test_idx, pred, evalu)
         assert compute_overlap_fraction(train_idx, test_idx, pred, evalu) == 0.0
-        for test_row in test_idx:
+        for test_row in map(int, test_idx):
             assert not horizons_overlap(
                 pd.Timestamp(pred[test_row]),
                 pd.Timestamp(evalu[test_row]),
@@ -313,7 +313,7 @@ class TestZeroLengthLabels:
         np.testing.assert_array_equal(purge(train_idx, test_idx, pred, evalu), train_idx)
         assert_no_temporal_leakage(train_idx, test_idx, pred, evalu)
         assert compute_overlap_fraction(train_idx, test_idx, pred, evalu) == 0.0
-        for train_row in train_idx:
+        for train_row in map(int, train_idx):
             assert not horizons_overlap(
                 pd.Timestamp(pred[train_row]),
                 pd.Timestamp(evalu[train_row]),

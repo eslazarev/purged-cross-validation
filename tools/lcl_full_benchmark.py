@@ -16,10 +16,10 @@ keeps only the chosen households' rows. Deterministic: one `--seed` drives a
 `SeedSequence` spawn per subsample and the model's `random_state`, so two runs
 produce a byte-identical CSV.
 
-Usage:
-    python tools/lcl_full_benchmark.py                 # full Std population
-    python tools/lcl_full_benchmark.py --quick         # tiny smoke (CI/e2e)
-    python tools/lcl_full_benchmark.py --k 20 --n 300  # explicit
+Usage (set LCL_RAW_DIR to the directory containing the raw CSVs):
+    python tools/lcl_full_benchmark.py --raw-dir "$LCL_RAW_DIR"
+    python tools/lcl_full_benchmark.py --raw-dir "$LCL_RAW_DIR" --quick
+    python tools/lcl_full_benchmark.py --raw-dir "$LCL_RAW_DIR" --k 20 --n 60 --seed 0
 """
 
 from __future__ import annotations
