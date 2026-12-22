@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../assets/_mkdocstrings.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -1073,9 +1073,25 @@ They measure neither forecast accuracy nor runtime.</p>
 <p>For the full comparison, install Git and <a href="https://docs.astral.sh/uv/">uv</a>.
 The <a href="https://github.com/eslazarev/purged-cross-validation/blob/main/examples/validation/run.sh">runner</a>
 uses Python 3.12 and downloads packages into isolated environments. It reads
-purgedcv from the checkout. The results below use purgedcv 1.0.6.</p>
+purgedcv from the checkout. The results below use the library code from
+<a href="https://github.com/eslazarev/purged-cross-validation/commit/d96f1de1d5ffa01dab349a674e6795861b8a5e36">commit d96f1de</a>.
+Use the comparison scripts from the same checkout as this document.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>sh<span class="w"> </span>examples/validation/run.sh
 </code></pre></div>
+<p>On Python 3.12, CI runs a shorter comparison after coverage and documentation.
+To run it locally, use this command.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>sh<span class="w"> </span>examples/validation/run.sh<span class="w"> </span>--check-btc-counts
+</code></pre></div>
+<p>This run uses one synthetic seed and the same BTC data as the full run.
+It checks skfolio, timeseriescv 0.2 and QuantOwl against the BTC counts
+below. It also runs the participant example with scikit-learn 1.9.1.
+Only the full run checks the Git revision of timeseriescv and the
+participant examples for QuantOwl, RiskLabAI and mlfinpy.
+To include the shorter comparison in local pytest runs, set <code>PURGEDCV_CHECK_COMPARISONS=1</code>.</p>
+<p>The runner pins the package versions. For skfolio, timeseriescv 0.2 and
+QuantOwl, <code>windows.py</code> accepts <code>--check-btc-counts</code> to verify the output.
+Use <code>--check-btc</code> with a CSV file to verify the input horizons.
+The timeseriescv 0.2 run prints the counts for all ten block pairs to stderr.</p>
 <h2 id="when-does-each-answer-become-available">When does each answer become available?<a class="headerlink" href="#when-does-each-answer-become-available" title="Permanent link">&para;</a></h2>
 <p><a href="https://github.com/eslazarev/purged-cross-validation/blob/main/examples/validation/windows.py">The window experiment</a>
 uses intervals from prediction time up to, but excluding, answer time.
@@ -1136,9 +1152,22 @@ In 148 of 979 adjacent pairs, the later forecast resolves first.</p>
 Each line contains 20 consecutive observations. To verify them, run the
 <a href="https://github.com/eslazarev/purged-cross-validation/blob/main/examples/ohlc_trading_signal.ipynb">Binance notebook</a>
 to cache daily spot bars from January 1, 2021 through September 28, 2023. Then run this check.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>python<span class="w"> </span>examples/validation/windows.py<span class="w"> </span>--check-btc<span class="w"> </span>examples/data/btcusdt_1d_binance_spot_2021_2023.csv
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>python<span class="w"> </span>examples/validation/windows.py<span class="w"> </span>--check-btc<span class="w"> </span>examples/data/btcusdt_1d_binance_spot_2021_2023.csv
 </code></pre></div>
-<p>These counts cover ten CPCV splits of the same 980 rows.</p>
+<p>For BTC, the script tries every gap and purge size from 0 through 20 rows.
+It reports eligible row-fold pairs on stderr. A row counts once for each
+split in which the reference rule allows it.</p>
+<p>Across five walk-forward splits, 3,394 of 3,430 earlier row-fold pairs
+qualify. Without a gap, training includes all 36 unavailable outcomes.
+A gap of 19 puts the last training prediction 20 days before the first
+test prediction. With one row per day and immediate reporting at the
+close, this guarantees that even the longest outcome window has ended.
+A gap of 19 drops 59 eligible pairs. A gap of 20 drops 64 (1.9%).</p>
+<p>Across ten CPCV splits, 5,739 pairs qualify. A purge of 19 rows on each
+side of a test block drops 315 eligible pairs (5.5%). A purge of 20
+drops 339 (5.9%). In hindsight, 14 rows suffice for these particular
+blocks and drop 195 pairs (3.4%). A different set of outcomes could
+require a larger purge.</p>
 <table>
 <thead>
 <tr>
@@ -1152,6 +1181,26 @@ to cache daily spot bars from January 1, 2021 through September 28, 2023. Then r
 <td>skfolio 1.16.3, purged_size 5</td>
 <td style="text-align: right;">42</td>
 <td style="text-align: right;">21</td>
+</tr>
+<tr>
+<td>skfolio 1.16.3, purged_size 10</td>
+<td style="text-align: right;">12</td>
+<td style="text-align: right;">111</td>
+</tr>
+<tr>
+<td>skfolio 1.16.3, purged_size 13</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">174</td>
+</tr>
+<tr>
+<td>skfolio 1.16.3, purged_size 14</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">195</td>
+</tr>
+<tr>
+<td>skfolio 1.16.3, purged_size 19</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">315</td>
 </tr>
 <tr>
 <td>skfolio 1.16.3, purged_size 20</td>
@@ -1183,6 +1232,13 @@ to cache daily spot bars from January 1, 2021 through September 28, 2023. Then r
 <p><a href="https://github.com/landtml/quantowl/blob/37a17de8f519e7c2dae3d609a3e078c4c83de22e/src/quantowl/cv/_cpcv.py#L254-L256">QuantOwl</a>
 maps end times to positions. Mapping each answer to the last bar that
 started before it arrived aligns the two conventions on these data.</p>
+<p>In timeseriescv 0.2, the embargo function uses the block end in the full
+series as a slice position in the list of test indices. This can include
+the second block when computing the first block's last outcome time.
+For blocks 2 and 4 (numbered from 1), the filter then removes 181
+eligible rows between the blocks. When the first allowed training index
+reaches the series length, the function skips the filter altogether.
+This leaves seven invalid rows for each of the pairs (2, 5) and (3, 5).</p>
 <p>The <a href="https://github.com/sam31415/timeseriescv/blob/cb04fb6ea7a0b2c15920ca253f882336fe336ba8/timeseriescv/cross_validation.py#L57-L60">GitHub revision of timeseriescv</a>
 includes an <a href="https://github.com/sam31415/timeseriescv/pull/8">embargo fix</a>
 and requires sorted answer times. It rejects this BTC series. The runner marks
@@ -1191,7 +1247,9 @@ The 0.2 row refers only to the PyPI release.</p>
 <h2 id="can-a-participant-appear-on-both-sides">Can a participant appear on both sides?<a class="headerlink" href="#can-a-participant-appear-on-both-sides" title="Permanent link">&para;</a></h2>
 <p><a href="https://github.com/eslazarev/purged-cross-validation/blob/main/examples/validation/groups.py">The group experiment</a>
 assigns two visits to each of 30 participants. Visits start daily and each
-label takes 36 hours to resolve. Two swaps put repeat visits across block boundaries.</p>
+label takes 36 hours to resolve. Each 20-day block repeats a sequence of
+ten distinct participants twice. Each block starts with a new set of ten.
+We swap the IDs on days 17 and 25, then on days 37 and 45 (day 1 is the first visit).</p>
 <p>The three entries in each cell correspond to the three folds. These splitters
 choose different test sets. The counts show which constraints each enforces.</p>
 <table>

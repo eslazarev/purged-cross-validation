@@ -2472,8 +2472,8 @@ The notebooks live in [`examples/`](https://github.com/eslazarev/purged-cross-va
 
 ## Reproducing the full LCL benchmark
 
-The full-population LCL result above is produced offline by `tools/lcl_full_benchmark.py` over the raw ~8 GB corpus. The tool, the shared notebook harness (`examples/_lcl_harness.py`), and the per-subsample CSV summary are documented in the [smart-meter notebook](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/uk_smart_meter_lcl.ipynb) and in the [JOSS paper](https://github.com/eslazarev/purged-cross-validation/blob/main/paper/paper.md). Reproduce with:
+The [benchmark summary](https://github.com/eslazarev/purged-cross-validation/blob/main/paper/supplementary/lcl_full_benchmark_summary.md) reports results for 20 samples of 60 households each. The [smart-meter notebook](https://github.com/eslazarev/purged-cross-validation/blob/main/examples/uk_smart_meter_lcl.ipynb) explains the sampling procedure. To reproduce the results offline, run the following command with the raw LCL data (about 8 GB). Set `LCL_RAW_DIR` to the directory containing the CSV files.
 
 ```
-python tools/lcl_full_benchmark.py --k 20 --n 60 --seed 0
+python tools/lcl_full_benchmark.py --raw-dir "${LCL_RAW_DIR:?Set LCL_RAW_DIR}" --k 20 --n 60 --seed 0
 ```
