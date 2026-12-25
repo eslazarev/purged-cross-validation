@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -21,9 +22,14 @@ or missing durations and ambiguous calendar offsets such as months or years.
 with their own default semantics.
 """
 
+# Months, quarters and years have no fixed length, so a purge or embargo in
+# these units would change size with the calendar.
 _AMBIGUOUS_OFFSETS = frozenset(
     {"M", "Y", "MS", "YS", "BM", "BMS", "BY", "BYS", "ME", "YE", "Q", "QS", "QE"}
 )
+# pandas reads "1MS" as one millisecond, so the count is removed before the
+# unit is compared with the calendar units above.
+_LEADING_COUNT = re.compile(r"^\s*[+-]?\d*\.?\d*\s*")
 
 
 def _temporal_kind(arr: NDArrayAny) -> str | None:
@@ -127,11 +133,12 @@ def _coerce_1d(x: TimesLike, *, name: str) -> NDArrayAny:
 def parse_horizon(value: HorizonLike) -> pd.Timedelta:
     """Coerce a horizon-like input to a non-negative ``pd.Timedelta``.
 
-    Accepts pandas offset strings (``"2D"``, ``"6h"``, ``"30min"``),
+    Accepts pandas duration strings (``"2D"``, ``"6h"``, ``"30min"``),
     ``pd.Timedelta``, ``datetime.timedelta``, and ``numpy.timedelta64``.
     Rejects missing/``NaT`` values, negative durations, and
-    calendar-ambiguous offsets such as ``"M"`` (month) or ``"Y"`` (year),
-    which do not represent a fixed duration in seconds.
+    calendar-ambiguous units such as ``"M"`` (month), ``"Y"`` (year) or
+    ``"MS"`` (month start), with or without a count such as ``"1MS"``.
+    These units do not represent a fixed duration in seconds.
 
     Args:
         value: The horizon to parse.
@@ -141,7 +148,8 @@ def parse_horizon(value: HorizonLike) -> pd.Timedelta:
 
     Raises:
         ValueError: if the input is missing/``NaT``, negative, or a
-            calendar-ambiguous string.
+            calendar-ambiguous string. ``pd.NaT``, ``pd.NA`` and ``NaN``
+            raise ``ValueError`` too.
         TypeError: if the input is not one of the supported types.
 
     Examples:
@@ -151,8 +159,12 @@ def parse_horizon(value: HorizonLike) -> pd.Timedelta:
         >>> parse_horizon("6h")
         Timedelta('0 days 06:00:00')
     """
+    # pd.NaT, pd.NA and float NaN are not HorizonLike, but callers pass them
+    # for a missing horizon, so they get the same ValueError as "NaT".
+    if not isinstance(value, str) and pd.api.types.is_scalar(value) and pd.isna(value):
+        raise ValueError(f"Horizon must be non-missing, got {value!r}.")
     if isinstance(value, str):
-        if value in _AMBIGUOUS_OFFSETS:
+        if _LEADING_COUNT.sub("", value).strip() in _AMBIGUOUS_OFFSETS:
             raise ValueError(
                 f"Horizon string {value!r} is calendar-ambiguous; "
                 "use a fixed duration like '30D' instead."
@@ -196,6 +208,11 @@ def horizons_overlap(
     nothing, not even an interval that contains its instant. Purge and the
     leakage diagnostics apply the same rule. As a result,
     ``evaluation_times == prediction_times`` purges no rows.
+
+    Raises:
+        ValueError: if any endpoint is ``NaT``, or if an end falls before
+            its start.
+        TypeError: if timezone-aware and timezone-naive endpoints are mixed.
 
     Examples:
         >>> import pandas as pd

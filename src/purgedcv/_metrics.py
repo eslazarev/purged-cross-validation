@@ -1,14 +1,16 @@
 """Internal: statistical metrics (Domain D7).
 
-Four closed-form tools that correct reported Sharpe ratios:
+Tools that correct reported Sharpe ratios for chance and selection:
 
-- [`probabilistic_sharpe_ratio`][purgedcv.probabilistic_sharpe_ratio] (PSR) — Bailey & Lopez de Prado (2012).
-- [`deflated_sharpe_ratio`][purgedcv.deflated_sharpe_ratio] (DSR) — Bailey & Lopez de Prado (2014).
-- [`deflated_sharpe_ratio_full`][purgedcv.deflated_sharpe_ratio_full] — DSR plus the intermediate quantities
+- [`probabilistic_sharpe_ratio`][purgedcv.probabilistic_sharpe_ratio] (PSR): Bailey & Lopez de Prado (2012).
+- [`deflated_sharpe_ratio`][purgedcv.deflated_sharpe_ratio] (DSR): Bailey & Lopez de Prado (2014).
+- [`deflated_sharpe_ratio_full`][purgedcv.deflated_sharpe_ratio_full]: DSR plus the intermediate quantities
   that explain *why* the deflation landed where it did.
-- [`min_track_record_length`][purgedcv.min_track_record_length] (MinTRL) — derived from PSR by inversion.
-- [`minimum_backtest_length`][purgedcv.minimum_backtest_length] (MinBTL) — the backtest length below which a
+- [`min_track_record_length`][purgedcv.min_track_record_length] (MinTRL): derived from PSR by inversion.
+- [`minimum_backtest_length`][purgedcv.minimum_backtest_length] (MinBTL): the backtest length below which a
   reported Sharpe is within what selection over N trials produces by chance.
+- [`effective_n_trials`][purgedcv.effective_n_trials]: a heuristic count of independent trials behind
+  an autocorrelated search, to pass to DSR as ``n_trials``.
 
 References:
 - Bailey, D. H., & Lopez de Prado, M. (2012). The Sharpe Ratio Efficient
@@ -30,10 +32,10 @@ import numpy as np
 from scipy import stats
 
 from ._typing import NDArrayAny
-from ._validation import _single_path_1d, _validate_bars_per_year
+from ._validation import _single_path_1d, _validate_bars_per_year, _validate_integer
 
 # Euler-Mascheroni constant, used by the DSR extreme-value approximation.
-_GAMMA_EM = 0.5772156649015329
+_GAMMA_EM = float(np.euler_gamma)
 
 
 def _validate_returns(returns: NDArrayAny) -> NDArrayAny:
@@ -119,23 +121,29 @@ def probabilistic_sharpe_ratio(
     arr = _validate_returns(returns)
     n = arr.size
     sr_hat, gamma3, gamma4 = _sharpe_moments(arr)
-    denominator_sq = 1 - gamma3 * sr_hat + (gamma4 - 1) / 4 * sr_hat**2
+    denominator_sq = _psr_denominator_sq(sr_hat, gamma3, gamma4)
+    z = (sr_hat - benchmark_skill) * np.sqrt(n - 1) / np.sqrt(denominator_sq)
+    return float(stats.norm.cdf(z))
+
+
+def _psr_denominator_sq(sharpe: float, skew: float, kurt: float) -> float:
+    """Return the squared PSR denominator, or raise if it is not positive.
+
+    PSR and its inverse, the minimum track record length, share this term.
+    """
+    denominator_sq = 1 - skew * sharpe + (kurt - 1) / 4 * sharpe**2
     if not np.isfinite(denominator_sq) or denominator_sq <= 0:
         raise ValueError(
             f"PSR denominator is non-positive ({denominator_sq:.4g}); the "
             "input distribution's higher moments are too extreme for the "
             "Gaussian approximation."
         )
-    z = (sr_hat - benchmark_skill) * np.sqrt(n - 1) / np.sqrt(denominator_sq)
-    return float(stats.norm.cdf(z))
+    return float(denominator_sq)
 
 
 def _validate_dsr_inputs(n_trials: int, var_sharpe: float) -> None:
     """Shared validation for ``deflated_sharpe_ratio`` and its ``_full`` form."""
-    if isinstance(n_trials, bool) or not isinstance(n_trials, (int, np.integer)):
-        raise TypeError(f"n_trials must be an integer, got {type(n_trials).__name__}.")
-    if n_trials < 1:
-        raise ValueError(f"n_trials must be >= 1, got {n_trials}.")
+    _validate_integer("n_trials", n_trials, minimum=1)
     if not np.isfinite(var_sharpe):
         raise ValueError(f"var_sharpe must be finite, got {var_sharpe}.")
     if var_sharpe < 0:
@@ -392,7 +400,7 @@ def min_track_record_length(
     skew: float,
     kurtosis: float,
 ) -> float:
-    """Minimum sample size such that PSR(target_sharpe) >= 1 - alpha.
+    """Minimum number of observations such that PSR(target_sharpe) >= 1 - alpha.
 
     Inverts the [`probabilistic_sharpe_ratio`][purgedcv.probabilistic_sharpe_ratio] formula for ``n``:
 
@@ -409,23 +417,32 @@ def min_track_record_length(
     Bailey & Lopez de Prado (2012, Eq. 11).
 
     Args:
-        observed_sharpe: The sample Sharpe ratio you actually observed.
-        target_sharpe: The benchmark you want to beat with confidence.
+        observed_sharpe: The sample Sharpe ratio you actually observed, per
+            observation (not annualised). Divide an annualised Sharpe by
+            ``sqrt(bars_per_year)`` first.
+        target_sharpe: The benchmark you want to beat with confidence, in
+            the same per-observation unit.
         alpha: Significance level in (0, 1). PSR must meet 1 - alpha.
         skew: Sample skew of the return distribution.
-        kurtosis: Sample kurtosis (NOT excess) of the return distribution.
+        kurtosis: Sample kurtosis (NOT excess) of the return distribution,
+            3.0 for normal returns. ``scipy.stats.kurtosis`` returns excess
+            kurtosis unless you pass ``fisher=False``.
 
     Returns:
         The minimum number of observations, as a ``float``. When
         ``observed_sharpe <= target_sharpe`` no finite track record can
         establish the gap, so the answer is ``math.inf`` rather than an
         error: "no length is long enough" is a well-defined result. Wrap
-        in ``int(...)`` for a count when the value is finite.
+        in ``int(...)`` for a count when the value is finite. For
+        ``alpha >= 0.5`` the result is the floor of ``2.0``, the shortest
+        length PSR accepts.
 
     Raises:
         ValueError: if any scalar input is non-finite, if
-            ``alpha not in (0, 1)``, or if the higher moments are too
-            extreme for the Gaussian approximation.
+            ``alpha not in (0, 1)``, if ``alpha`` is too small for a finite
+            normal quantile, if the higher moments are too extreme for the
+            Gaussian approximation, or if the inputs imply a non-finite
+            length.
 
     Examples:
         >>> import math
@@ -465,6 +482,9 @@ def min_track_record_length(
             f"alpha={alpha} is too small to compute a finite normal quantile; "
             "use a representable significance level."
         )
+    # The moment check comes first, so every alpha rejects the moments that
+    # PSR itself rejects.
+    denom_sq = _psr_denominator_sq(observed_sharpe, skew, kurtosis)
     # alpha >= 0.5 puts the 1 - alpha confidence target at or below 0.5.
     # Any track record with observed_sharpe > target_sharpe already clears
     # that at the smallest workable length (PSR needs n >= 2), so return
@@ -472,12 +492,6 @@ def min_track_record_length(
     # wrongly inflate the requirement.
     if z_target <= 0:
         return 2.0
-    denom_sq = 1 - skew * observed_sharpe + (kurtosis - 1) / 4 * observed_sharpe**2
-    if not np.isfinite(denom_sq) or denom_sq <= 0:
-        raise ValueError(
-            f"PSR denominator is non-positive ({denom_sq:.4g}); the input "
-            "moments are too extreme for the Gaussian approximation."
-        )
     sr_diff = observed_sharpe - target_sharpe
     with np.errstate(over="ignore", invalid="ignore"):
         n_minus_1 = (z_target * np.sqrt(denom_sq) / sr_diff) ** 2
@@ -526,7 +540,8 @@ def minimum_backtest_length(n_trials: int | np.integer[Any], target_sharpe: floa
         The minimum backtest length in **years**, as a ``float``. Multiply by
         the number of observations per year for a length in observations. A
         single trial (``n_trials == 1``) involves no selection, so the bound
-        is ``0.0``.
+        is ``0.0``. The result is ``inf`` if ``target_sharpe`` is so small
+        that the square of the ratio overflows a float.
 
     Raises:
         TypeError: if ``n_trials`` is not an integer.
@@ -545,16 +560,14 @@ def minimum_backtest_length(n_trials: int | np.integer[Any], target_sharpe: floa
         >>> minimum_backtest_length(1)  # a single trial: no selection
         0.0
     """
-    if isinstance(n_trials, bool) or not isinstance(n_trials, (int, np.integer)):
-        raise TypeError(f"n_trials must be an integer, got {type(n_trials).__name__}.")
-    if n_trials < 1:
-        raise ValueError(f"n_trials must be >= 1, got {n_trials}.")
+    n_trials = _validate_integer("n_trials", n_trials, minimum=1)
     if not np.isfinite(target_sharpe):
         raise ValueError(f"target_sharpe must be finite, got {target_sharpe}.")
     if target_sharpe <= 0:
         raise ValueError(f"target_sharpe must be positive, got {target_sharpe}.")
-    expected_max_z = _expected_max_z(int(n_trials))
-    return float((expected_max_z / target_sharpe) ** 2)
+    # A float ``** 2`` raises OverflowError for a tiny target; a product gives inf.
+    ratio = _expected_max_z(n_trials) / target_sharpe
+    return float(ratio * ratio)
 
 
 def effective_n_trials(trial_sharpes: NDArrayAny, method: str = "autocorr") -> int:
@@ -571,8 +584,9 @@ def effective_n_trials(trial_sharpes: NDArrayAny, method: str = "autocorr") -> i
     The estimate is the run length divided by the integrated autocorrelation
     time of the trial-performance series:
     ``n_eff = n / (1 + 2 * sum_k rho_k)``, summing the autocorrelations
-    ``rho_k`` until the first non-positive lag (the initial-positive-sequence
-    truncation, Geyer 1992). It is a **heuristic**: it depends on the
+    ``rho_k`` until the first non-positive autocorrelation. That rule is
+    simpler than the initial positive sequence of Geyer (1992), which
+    truncates on sums of lag pairs. It is a **heuristic**: it depends on the
     truncation rule and assumes the trial order reflects the sampler's
     dependence, so treat the result as an order-of-magnitude correction, not
     an exact figure.
@@ -589,8 +603,9 @@ def effective_n_trials(trial_sharpes: NDArrayAny, method: str = "autocorr") -> i
         Fewer than 3 trials returns the raw count (too few to estimate).
 
     Raises:
-        ValueError: on an unknown ``method``, an empty or non-1-D array, or
-            non-finite values.
+        ValueError: on an unknown ``method``, an empty or non-1-D array,
+            non-finite values, or values so large that their variance
+            overflows.
 
     Examples:
         >>> import numpy as np
@@ -620,6 +635,10 @@ def effective_n_trials(trial_sharpes: NDArrayAny, method: str = "autocorr") -> i
         return int(n)  # too few points to estimate autocorrelation
     centered = arr - arr.mean()
     var = float(np.dot(centered, centered))
+    if not np.isfinite(var):
+        raise ValueError(
+            "trial_sharpes values are too large to estimate autocorrelation; rescale them."
+        )
     if var == 0.0:
         return 1  # every trial identical: maximally correlated
     # Autocorrelation at lags 0..n-1 (acf[0] == 1).

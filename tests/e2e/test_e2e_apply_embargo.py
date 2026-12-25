@@ -193,3 +193,53 @@ def test_user_story_embargo_on_timedelta_times_near_the_limit(
         assert_embargo_respected(kept, test, ordinary, ordinary, embargo="36h")
         print("OK")
         """)
+
+
+def test_user_story_nanosecond_embargo_on_early_second_times(
+    run_fresh: Callable[[str], None],
+) -> None:
+    """User Story: times are ``datetime64[s]`` far before 1678, where
+    nanoseconds cannot hold them, and the embargo is ``"1ns"``. Under
+    pandas 3.1 this raised ``OutOfBoundsDatetime``. The window end is now
+    computed in seconds and rounds up to one second."""
+    run_fresh("""\
+        import numpy as np
+        from purgedcv import apply_embargo
+        from purgedcv.diagnostics import assert_embargo_respected
+
+        early = np.array([-(2**62) + d for d in (0, 1, 2)], dtype="datetime64[s]")
+        train, test = np.array([1, 2]), np.array([0])
+        kept = apply_embargo(train, test, early, early, embargo="1ns")
+        assert kept.tolist() == [2], kept
+        assert_embargo_respected(kept, test, early, early, embargo="1ns")
+        assert apply_embargo(train, test, early, early, embargo="2s").size == 0
+        print("OK")
+        """)
+
+
+def test_user_story_duration_embargo_on_monthly_times(
+    run_fresh: Callable[[str], None],
+) -> None:
+    """User Story: monthly data is stored as ``datetime64[M]`` and the
+    splitter gets a ``"40D"`` embargo. The folds match the same times as
+    days, and the embargo diagnostic accepts every fold."""
+    run_fresh("""\
+        import numpy as np
+        from purgedcv import PurgedKFold
+        from purgedcv.diagnostics import assert_embargo_respected
+
+        pred = np.arange("2010-01", "2015-01", dtype="M8[M]")
+        ev = pred + np.timedelta64(1, "M")
+        X = np.zeros((pred.size, 1))
+        cv = PurgedKFold(n_splits=3, embargo="40D", prediction_times=pred, evaluation_times=ev)
+        folds = list(cv.split(X))
+        assert [train.size for train, _ in folds] == [38, 38, 40], folds
+        days = PurgedKFold(
+            n_splits=3, embargo="40D",
+            prediction_times=pred.astype("M8[D]"), evaluation_times=ev.astype("M8[D]"),
+        )
+        for (train, test), (day_train, _) in zip(folds, days.split(X)):
+            assert train.tolist() == day_train.tolist()
+            assert_embargo_respected(train, test, pred, ev, embargo="40D")
+        print("OK")
+        """)
