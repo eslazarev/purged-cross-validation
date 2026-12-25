@@ -30,15 +30,15 @@ import numpy as np
 from scipy import stats
 
 from ._typing import NDArrayAny
-from ._validation import _validate_bars_per_year
+from ._validation import _single_path_1d, _validate_bars_per_year
 
 # Euler-Mascheroni constant, used by the DSR extreme-value approximation.
 _GAMMA_EM = 0.5772156649015329
 
 
 def _validate_returns(returns: NDArrayAny) -> NDArrayAny:
-    """Coerce input to 1-D float ndarray, reject non-finite values and length < 2."""
-    arr = np.asarray(returns, dtype=float).ravel()
+    """Coerce one path to a 1-D float ndarray, reject non-finite values and length < 2."""
+    arr = _single_path_1d("returns", returns)
     if arr.size < 2:
         raise ValueError(f"returns must have at least 2 observations, got {arr.size}.")
     if not np.isfinite(arr).all():
@@ -170,9 +170,12 @@ def _expected_max_z(n_trials: int) -> float:
     """
     if n_trials == 1:
         return 0.0
+    # isf(p) equals ppf(1 - p) but keeps precision for a tiny p: with a huge
+    # n_trials, ``1 - 1/n`` rounds to 1.0 and ppf returns inf. Dividing
+    # ``1/n`` by e, not ``1`` by ``n*e``, keeps ``n*e`` from overflowing float.
     return float(
-        (1 - _GAMMA_EM) * stats.norm.ppf(1 - 1 / n_trials)
-        + _GAMMA_EM * stats.norm.ppf(1 - 1 / (n_trials * math.e))
+        (1 - _GAMMA_EM) * stats.norm.isf(1 / n_trials)
+        + _GAMMA_EM * stats.norm.isf((1 / n_trials) / math.e)
     )
 
 

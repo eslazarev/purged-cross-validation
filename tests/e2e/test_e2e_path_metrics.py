@@ -6,6 +6,7 @@ import subprocess
 import sys
 import textwrap
 import warnings
+from collections.abc import Callable
 from math import comb
 
 import numpy as np
@@ -120,3 +121,29 @@ def test_subprocess_path_metrics_smoke() -> None:
     )
     assert result.stdout.strip() == "OK"
     assert result.stderr == ""
+
+
+@pytest.mark.e2e
+def test_user_story_default_metrics_edge_paths(run_fresh: Callable[[str], None]) -> None:
+    """User Story: a user summarises single paths. A path with no drawdown
+    reports +0.0, a constant path has no Sharpe ratio but a tiny real spread
+    has one, a single-column array
+    is one path, and a matrix of paths is rejected instead of joined."""
+    run_fresh("""\
+        import numpy as np
+        from purgedcv import default_backtest_metrics
+
+        flat = default_backtest_metrics(np.array([0.01, 0.02]))
+        assert flat["max_drawdown"] == 0.0 and not np.signbit(flat["max_drawdown"])
+        assert np.isnan(default_backtest_metrics(np.full(3, 0.1))["sharpe"])
+        assert np.isfinite(default_backtest_metrics(np.array([1.0, 1.0 + 1e-10]))["sharpe"])
+        path = np.array([0.01, -0.02, 0.03, 0.0])
+        assert default_backtest_metrics(path[:, None]) == default_backtest_metrics(path)
+        try:
+            default_backtest_metrics(np.array([[0.01, 0.02], [-0.03, 0.01]]))
+        except ValueError as exc:
+            assert "one path at a time" in str(exc)
+        else:
+            raise AssertionError("a 2-D matrix of paths was accepted")
+        print("OK")
+        """)

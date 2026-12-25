@@ -350,3 +350,23 @@ def test_rejects_non_temporal_splitter_and_wrong_x_length() -> None:
     cv = PurgedKFold(2, prediction_times=pred, evaluation_times=evalu)
     with pytest.raises(ValueError, match="X length"):
         audit_splitter(cv, np.zeros((5, 1)))
+
+
+@pytest.mark.parametrize("new_horizon", ["2D", None])
+def test_audit_parses_purge_horizon_changed_after_construction(new_horizon: str | None) -> None:
+    """``purge_horizon`` is a public attribute; audit must read it as split() does."""
+    pred, evalu = _times()
+    cv = PurgedKFold(4, prediction_times=pred, evaluation_times=evalu, purge_horizon="1D")
+    cv.purge_horizon = new_horizon  # type: ignore[assignment]
+    X = np.zeros((20, 1))  # noqa: N806
+
+    report = audit_splitter(cv, X)
+
+    reference = PurgedKFold(
+        4, prediction_times=pred, evaluation_times=evalu, purge_horizon=new_horizon
+    )
+    expected = audit_splitter(reference, X)
+    assert report["final_train_size"].tolist() == [len(tr) for tr, _ in cv.split(X)]
+    pd.testing.assert_series_equal(
+        report["candidate_overlap_fraction"], expected["candidate_overlap_fraction"]
+    )

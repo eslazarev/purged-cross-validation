@@ -45,6 +45,34 @@ Plan is listed under the published version it shipped in.
   reported an overlap for a zero-length interval inside another interval.
   This is a behavior change for code that calls `horizons_overlap` directly.
   Purge, embargo and the folds do not change.
+- `audit_splitter` parses `purge_horizon` the same way `split()` does.
+  Before, it raised `UFuncTypeError` when you set `cv.purge_horizon` to a
+  string such as `"2D"` or to `None` after construction. The docstring and
+  the quickstart now state that the time-envelope columns are naive UTC
+  values when the bound times are timezone-aware.
+- `embargo_fraction` embargoes `floor(n_samples * fraction)` rows even when
+  the float product lands just below a whole number. Before, 100 rows with
+  `embargo_fraction=0.29` embargoed 28 rows, not 29. `apply_embargo`, the
+  splitters and `assert_embargo_respected` use the same rule.
+- A duration embargo that runs past the latest representable time now ends
+  at that time, also for coarse units such as `datetime64[s]`, for
+  big-endian times and for `timedelta64` times. Before, `apply_embargo` and `assert_embargo_respected`
+  raised `OverflowError` near `pd.Timestamp.max`.
+- `default_backtest_metrics`, `probabilistic_sharpe_ratio` and the deflated
+  Sharpe functions reject a matrix of several paths. A `(1, n)` or `(n, 1)`
+  array is still one path. Before, a matrix was flattened and scored as one
+  joined path without an error.
+- `default_backtest_metrics` reports `max_drawdown` as `0.0`, not `-0.0`,
+  for a path with no drawdown. It reports a NaN Sharpe ratio for a constant
+  path, that is a path whose values are all equal. Before, float noise in
+  the standard deviation gave a Sharpe ratio near `1e16`.
+- `deflated_sharpe_ratio` and `minimum_backtest_length` stay finite for a
+  very large `n_trials`, such as `10**16` or `10**308`. Before, the
+  benchmark became infinite and the call raised `ValueError` or
+  `OverflowError`.
+- `TrialSharpeRecorder` no longer aborts a multi-objective study when a
+  trial has no Sharpe attribute, and it does not record a pruned trial's
+  last intermediate report as a Sharpe ratio.
 
 ### Security
 

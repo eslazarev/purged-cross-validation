@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 
 from ._typing import NDArrayAny
-from ._validation import _validate_bars_per_year
+from ._validation import _single_path_1d, _validate_bars_per_year
 
 PathMetricFn = Callable[[NDArrayAny], Mapping[str, float]]
 """A path metric: maps one path's 1-D return series to a name -> value mapping.
@@ -42,13 +42,15 @@ def default_backtest_metrics(
 
     Non-finite entries (for example NaN from a fold that could not be fit)
     are dropped before the statistics are computed. A path with fewer than
-    two finite returns yields all-NaN metrics.
+    two finite returns yields all-NaN metrics. A constant path has no
+    variance, so its Sharpe ratio is NaN.
 
     Returns are treated as **additive** (equity curve = cumulative sum), the
     convention for log returns. For simple returns supply a custom metric.
 
     Args:
-        path: 1-D per-period return series.
+        path: 1-D per-period return series. A ``(1, n)`` or ``(n, 1)``
+            array is flattened.
         bars_per_year: If given, the Sharpe ratio is annualised by
             ``sqrt(bars_per_year)`` and Calmar uses the annualised mean
             return. If ``None``, Sharpe is per-bar and Calmar uses the
@@ -61,6 +63,10 @@ def default_backtest_metrics(
         ``-0.30``). So the *worst* path is the one with the **largest**
         ``max_drawdown``; sort descending, not ascending.
 
+    Raises:
+        ValueError: if ``path`` is a matrix of several paths. Use
+            [`path_metrics`][purgedcv.path_metrics] for that.
+
     Examples:
         >>> import numpy as np
         >>> from purgedcv import default_backtest_metrics
@@ -71,7 +77,7 @@ def default_backtest_metrics(
         0.02
     """
     _validate_bars_per_year(bars_per_year)
-    arr = np.asarray(path, dtype=float)
+    arr = _single_path_1d("path", path)
     arr = arr[np.isfinite(arr)]
     if arr.size < 2:
         return {
@@ -82,7 +88,10 @@ def default_backtest_metrics(
         }
     mean = float(arr.mean())
     std = float(arr.std(ddof=1))
-    sharpe = mean / std if std > 0 else float("nan")
+    # A constant path still shows a float std of about 1e-17 times its mean,
+    # which would give a Sharpe ratio near 1e16 instead of NaN.
+    is_constant = bool(np.all(arr == arr[0]))
+    sharpe = mean / std if std > 0 and not is_constant else float("nan")
     if bars_per_year is not None and np.isfinite(sharpe):
         sharpe *= float(np.sqrt(bars_per_year))
 
@@ -93,7 +102,8 @@ def default_backtest_metrics(
     # and reports no drawdown at all.
     equity = np.concatenate([[0.0], np.cumsum(arr)])
     peak = np.maximum.accumulate(equity)
-    max_drawdown = float(-(equity - peak).min())  # >= 0
+    # peak - equity is never negative, so the maximum is +0.0, never -0.0.
+    max_drawdown = float((peak - equity).max())
 
     if max_drawdown > 0:
         numerator = mean * bars_per_year if bars_per_year is not None else total_return

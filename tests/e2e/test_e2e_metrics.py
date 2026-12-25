@@ -6,6 +6,7 @@ import subprocess
 import sys
 import textwrap
 import warnings
+from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
@@ -208,3 +209,29 @@ def test_subprocess_metrics_smoke() -> None:
     )
     assert result.stdout.strip() == "OK"
     assert result.stderr == ""
+
+
+@pytest.mark.e2e
+def test_user_story_dsr_input_shapes_and_huge_search(run_fresh: Callable[[str], None]) -> None:
+    """User Story: a user deflates one strategy's returns stored as a
+    column, passes a matrix of paths by mistake, and reports a search of
+    1e16 or 1e308 configurations. The column works, the matrix is rejected,
+    and the huge searches give a finite probability."""
+    run_fresh("""\
+        import numpy as np
+        from purgedcv import deflated_sharpe_ratio
+
+        returns = np.random.default_rng(0).normal(0.001, 0.01, 252)
+        one = deflated_sharpe_ratio(returns, n_trials=10, var_sharpe=0.01)
+        assert deflated_sharpe_ratio(returns[:, None], n_trials=10, var_sharpe=0.01) == one
+        try:
+            deflated_sharpe_ratio(returns.reshape(4, 63), n_trials=10, var_sharpe=0.01)
+        except ValueError as exc:
+            assert "one path at a time" in str(exc)
+        else:
+            raise AssertionError("a matrix of paths was accepted")
+        huge = deflated_sharpe_ratio(returns, n_trials=10**16, var_sharpe=0.01)
+        assert 0.0 <= huge < one
+        assert 0.0 <= deflated_sharpe_ratio(returns, n_trials=10**308, var_sharpe=0.01) <= huge
+        print("OK")
+        """)

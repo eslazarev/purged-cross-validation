@@ -9,6 +9,7 @@ import pytest
 from scipy import stats
 
 from purgedcv._metrics import (
+    _expected_max_z,
     deflated_sharpe_ratio,
     effective_n_trials,
     min_track_record_length,
@@ -688,3 +689,40 @@ class TestMinimumBacktestLength:
         """A numpy integer (the natural type from len(study.trials) wrappers)
         is accepted like a Python int."""
         assert minimum_backtest_length(np.int64(10)) == pytest.approx(minimum_backtest_length(10))
+
+
+@pytest.mark.parametrize("shape", [(1, 30), (30, 1)])
+def test_accepts_single_row_or_column(shape: tuple[int, int]) -> None:
+    returns = np.random.default_rng(0).normal(0.001, 0.01, 30)
+    expected = probabilistic_sharpe_ratio(returns, benchmark_skill=0.0)
+    assert probabilistic_sharpe_ratio(returns.reshape(shape), 0.0) == expected
+
+
+def test_rejects_multi_path_matrix() -> None:
+    """A (n_paths, n_obs) matrix must not be joined into one series."""
+    paths = np.random.default_rng(0).normal(0.001, 0.01, (5, 252))
+    with pytest.raises(ValueError, match=r"1-D series, got shape \(5, 252\)"):
+        probabilistic_sharpe_ratio(paths, benchmark_skill=0.0)
+    with pytest.raises(ValueError, match="one path at a time"):
+        deflated_sharpe_ratio(paths, n_trials=10, var_sharpe=0.01)
+
+
+def test_huge_n_trials_gives_finite_benchmark() -> None:
+    """``1 - 1/(n*e)`` rounds to 1.0 for n = 1e16; the benchmark must stay finite."""
+    gamma = 0.5772156649015329
+    expected = (1 - gamma) * stats.norm.isf(1e-16) + gamma * stats.norm.isf(1e-16 / np.e)
+    assert _expected_max_z(10**16) == pytest.approx(expected, rel=1e-12)
+    assert _expected_max_z(1) == 0.0
+
+    returns = np.array([1.0, -2.0, 3.0, 0.0])
+    dsr = deflated_sharpe_ratio(returns, n_trials=10**16, var_sharpe=0.04)
+    assert 0.0 <= dsr < deflated_sharpe_ratio(returns, n_trials=10, var_sharpe=0.04)
+    assert np.isfinite(minimum_backtest_length(n_trials=10**16, target_sharpe=1.0))
+
+
+@pytest.mark.parametrize("n_trials", [10**308, 10**309])
+def test_n_trials_near_float_max_gives_finite_benchmark(n_trials: int) -> None:
+    """``n * e`` overflows float near 1e308 even though ``1/n`` and ``1/(n*e)`` do not."""
+    assert np.isfinite(_expected_max_z(n_trials))
+    returns = np.array([1.0, -2.0, 3.0, 0.0])
+    assert 0.0 <= deflated_sharpe_ratio(returns, n_trials=n_trials, var_sharpe=0.04) <= 1.0

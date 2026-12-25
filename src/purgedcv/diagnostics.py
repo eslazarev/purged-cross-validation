@@ -20,7 +20,12 @@ import numpy as np
 import pandas as pd
 
 from purgedcv._base import BaseTemporalSplitter
-from purgedcv._embargo import _positional_embargo_mask, _validate_embargo_modes
+from purgedcv._embargo import (
+    _embargo_window_ends,
+    _fraction_embargo_rows,
+    _positional_embargo_mask,
+    _validate_embargo_modes,
+)
 from purgedcv._intervals import overlaps_any_half_open_interval, points_in_any_closed_interval
 from purgedcv._time import HorizonLike, _coerce_1d, _coerce_and_validate_times, parse_horizon
 from purgedcv._validation import _validate_positional_indices
@@ -188,7 +193,10 @@ def audit_splitter(
         removed at purge, embargo, and finalization; indices added by custom
         finalization; candidate and final temporal-overlap fractions;
         contiguous block counts; outer train/test time envelopes; and
-        ``groups_disjoint`` (``None`` when no groups are bound).
+        ``groups_disjoint`` (``None`` when no groups are bound). The four
+        time-envelope columns are timezone-naive. When the bound times are
+        timezone-aware, the envelopes are in UTC, so compare them with
+        ``times.tz_convert("UTC").tz_localize(None)``.
 
     Raises:
         TypeError: if ``cv`` is not a [`BaseTemporalSplitter`][purgedcv.BaseTemporalSplitter] or its
@@ -223,6 +231,9 @@ def audit_splitter(
             "_finalize_train_idx while inheriting BaseTemporalSplitter.split."
         )
 
+    # Parse the public settings as split() does, so a purge_horizon changed
+    # after construction (for example "2D" or None) audits the same folds.
+    purge_horizon, *_ = cv._validated_settings()
     rows: list[dict[str, object]] = []
     prediction_times = cv._prediction_times
     evaluation_times = cv._evaluation_times
@@ -233,14 +244,14 @@ def audit_splitter(
             stages.test_idx,
             prediction_times,
             evaluation_times,
-            cv.purge_horizon,
+            purge_horizon,
         )
         final_overlap = _overlap_fraction_from_arrays(
             stages.final_train_idx,
             stages.test_idx,
             prediction_times,
             evaluation_times,
-            cv.purge_horizon,
+            purge_horizon,
         )
         train_envelope_start, train_envelope_end = _time_envelope(
             stages.final_train_idx, prediction_times, evaluation_times
@@ -393,7 +404,7 @@ def assert_embargo_respected(
     if len(train_idx) == 0 or len(test_idx) == 0:
         return
     if fraction is not None:
-        observations = int(n_samples * fraction)
+        observations = _fraction_embargo_rows(n_samples, fraction)
     if observations is not None:
         in_embargo = _positional_embargo_mask(train_idx, test_idx, observations)
         if in_embargo.any():
@@ -411,7 +422,7 @@ def assert_embargo_respected(
 
     train_pred = prediction_times[train_idx]
     embargo_starts = evaluation_times[test_idx]
-    embargo_ends = evaluation_times[test_idx] + duration
+    embargo_ends = _embargo_window_ends(embargo_starts, duration)
     in_embargo = points_in_any_closed_interval(train_pred, embargo_starts, embargo_ends)
     if in_embargo.any():
         first_local = int(in_embargo.argmax())

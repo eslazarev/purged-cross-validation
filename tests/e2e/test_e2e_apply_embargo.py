@@ -13,6 +13,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import textwrap
+from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
@@ -113,3 +114,82 @@ def test_subprocess_fresh_interpreter_embargo() -> None:
     )
     assert result.stdout.strip() == "OK"
     assert result.stderr == ""
+
+
+@pytest.mark.e2e
+def test_user_story_fraction_embargo_drops_the_documented_floor(
+    run_fresh: Callable[[str], None],
+) -> None:
+    """User Story: a user asks for ``embargo_fraction=0.29`` on 100 rows and
+    expects the documented ``floor(100 * 0.29) == 29`` rows embargoed, in
+    both the embargo and the assertion that checks it."""
+    run_fresh("""\
+        import numpy as np
+        import pandas as pd
+        from purgedcv import apply_embargo
+        from purgedcv.diagnostics import assert_embargo_respected
+
+        times = pd.Series(pd.date_range("2024-01-01", periods=100, freq="D"))
+        kept = apply_embargo(np.arange(1, 100), np.array([0]), times, times, embargo_fraction=0.29)
+        assert kept[0] == 30, kept[0]
+        assert_embargo_respected(kept, np.array([0]), times, times, embargo_fraction=0.29)
+        times = pd.Series(pd.date_range("2024-01-01", periods=1_000_000, freq="min"))
+        kept = apply_embargo(
+            np.arange(1, 1_000_000), np.array([0]), times, times, embargo_fraction=0.5 - 1e-10
+        )
+        assert kept[0] == 500_000, kept[0]
+        print("OK")
+        """)
+
+
+@pytest.mark.e2e
+def test_user_story_embargo_near_latest_timestamp_does_not_overflow(
+    run_fresh: Callable[[str], None],
+) -> None:
+    """User Story: a test fold ends a few days before the latest time its dtype
+    can hold, also for big-endian and ``datetime64[s]`` times. The embargo
+    window is capped there instead of raising an overflow error."""
+    run_fresh("""\
+        import numpy as np
+        import pandas as pd
+        from purgedcv import apply_embargo
+        from purgedcv.diagnostics import assert_embargo_respected
+
+        times = pd.Series([pd.Timestamp.max - pd.Timedelta(days=d) for d in (2, 1, 0)])
+        kept = apply_embargo(np.array([1, 2]), np.array([0]), times, times, embargo="3D")
+        assert kept.size == 0
+        assert_embargo_respected(kept, np.array([0]), times, times, embargo="3D")
+        for coarse in (times.to_numpy().astype(">M8[ns]"), np.array([2**63 - 3] * 3, "M8[s]")):
+            kept = apply_embargo(np.array([1, 2]), np.array([0]), coarse, coarse, embargo="3D")
+            assert kept.size == 0, coarse.dtype
+            assert_embargo_respected(kept, np.array([0]), coarse, coarse, embargo="3D")
+        print("OK")
+        """)
+
+
+def test_user_story_embargo_on_timedelta_times_near_the_limit(
+    run_fresh: Callable[[str], None],
+) -> None:
+    """User Story: times are durations since an origin (``timedelta64[ns]``).
+    Near the int64 limit the embargo window is capped in the same dtype, and
+    on ordinary durations the result matches the plain window."""
+    run_fresh("""\
+        import numpy as np
+        import pandas as pd
+        from purgedcv import apply_embargo
+        from purgedcv.diagnostics import assert_embargo_respected
+
+        latest = 2**63 - 1
+        near = pd.to_timedelta(np.array([latest - d for d in (30, 20, 10, 5)]), unit="ns")
+        train, test = np.array([0, 2, 3]), np.array([1])
+        kept = apply_embargo(train, test, near, near, embargo="1D")
+        assert kept.tolist() == [0], kept
+        assert_embargo_respected(kept, test, near, near, embargo="1D")
+
+        ordinary = pd.Series(pd.to_timedelta(np.arange(6), unit="D"))
+        train = np.array([0, 2, 3, 4, 5])
+        kept = apply_embargo(train, test, ordinary, ordinary, embargo="36h")
+        assert kept.tolist() == [0, 3, 4, 5], kept
+        assert_embargo_respected(kept, test, ordinary, ordinary, embargo="36h")
+        print("OK")
+        """)
