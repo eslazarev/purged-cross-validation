@@ -108,3 +108,19 @@ def _validate_positional_indices(
     if int(np.bincount(arr.astype(np.intp, copy=False), minlength=n_samples).max()) > 1:
         raise ValueError(f"{name} must not contain duplicate indices.")
     return arr
+
+
+def _single_path_1d(name: str, values: object) -> NDArrayAny:
+    """Coerce one return path to a 1-D float array.
+
+    A ``(1, n)`` or ``(n, 1)`` array is flattened. Any other 2-D or higher
+    input is rejected: flattening a ``(n_paths, n_obs)`` matrix would join
+    several backtest paths into one series without an error.
+    """
+    arr = np.asarray(values, dtype=float)
+    if arr.ndim > 2 or (arr.ndim == 2 and 1 not in arr.shape):
+        raise ValueError(
+            f"{name} must be a 1-D series, got shape {arr.shape}; pass one path at a time."
+        )
+    flat: NDArrayAny = arr.ravel()
+    return flat

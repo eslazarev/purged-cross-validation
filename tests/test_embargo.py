@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from purgedcv._embargo import apply_embargo
+from purgedcv._embargo import _capped_window_ends, _fraction_embargo_rows, apply_embargo
 from purgedcv._typing import NDArrayAny
 
 
@@ -282,3 +282,87 @@ def test_apply_embargo_numpy_matches_pandas() -> None:
         train_idx, test_idx, pred_pd.to_numpy(), evalu_pd.to_numpy(), pd.Timedelta(days=1)
     )
     np.testing.assert_array_equal(out_pd, out_np)
+
+
+@pytest.mark.parametrize(
+    ("n", "fraction", "expected_rows"), [(100, 0.29, 29), (100, 0.57, 57), (20, 0.19, 3)]
+)
+def test_fraction_floor_ignores_float_noise(n: int, fraction: float, expected_rows: int) -> None:
+    """``100 * 0.29 == 28.999999999999996`` and ``100 * 0.57 == 56.99999999999999``.
+
+    The documented floor is still 29 and 57.
+    """
+    pred, evalu = _make_horizon_dataset(horizon_days=0, n=n)
+    result = apply_embargo(np.arange(1, n), np.array([0]), pred, evalu, embargo_fraction=fraction)
+    assert result[0] == 1 + expected_rows
+
+
+def test_duration_window_past_latest_timestamp_is_capped() -> None:
+    """A window that runs past ``pd.Timestamp.max`` ends there, without OverflowError."""
+    times = pd.Series([pd.Timestamp.max - pd.Timedelta(days=d) for d in (2, 1, 0)])
+    result = apply_embargo(np.array([1, 2]), np.array([0]), times, times, embargo="3D")
+    assert result.size == 0
+    kept = apply_embargo(np.array([0, 1]), np.array([2]), times, times, embargo="3D")
+    np.testing.assert_array_equal(kept, [0, 1])
+
+
+def test_capped_windows_keep_windows_that_fit() -> None:
+    """Only the window that overflows is capped; an earlier test row keeps its own end."""
+    days = (10, 9, 5, 1, 0)
+    times = pd.Series([pd.Timestamp.max - pd.Timedelta(days=d) for d in days])
+    kept = apply_embargo(np.array([1, 2, 3]), np.array([0, 4]), times, times, embargo="3D")
+    np.testing.assert_array_equal(kept, [2, 3])
+
+
+@pytest.mark.parametrize(
+    ("n", "fraction", "expected_rows"),
+    [(1_000_000, 0.5 - 1e-10, 499_999), (2_000_000_003, 0.5, 1_000_000_001)],
+)
+def test_fraction_floor_of_large_products(n: int, fraction: float, expected_rows: int) -> None:
+    """A product well above float noise below a whole number keeps its floor."""
+    assert _fraction_embargo_rows(n, fraction) == expected_rows
+
+
+@pytest.mark.parametrize("unit", ["s", "ms", "us"])
+def test_capped_windows_in_coarse_units(unit: str) -> None:
+    """Near the int64 limit of a coarse unit, pandas cannot cast to nanoseconds.
+
+    The window ends in the unit of the input instead of raising
+    ``OutOfBoundsDatetime``.
+    """
+    latest = np.iinfo(np.int64).max
+    times = np.array([latest - 10, latest - 5, latest - 1], dtype=f"datetime64[{unit}]")
+    assert apply_embargo(np.array([1, 2]), np.array([0]), times, times, embargo="3D").size == 0
+    kept = apply_embargo(np.array([1, 2]), np.array([0]), times, times, embargo="1ns")
+    np.testing.assert_array_equal(kept, [1, 2])
+    kept = apply_embargo(np.array([0, 1]), np.array([2]), times, times, embargo="3D")
+    np.testing.assert_array_equal(kept, [0, 1])
+
+
+def test_capped_windows_for_big_endian_times() -> None:
+    """A big-endian dtype must not read the capped end as a date in 1969."""
+    native = pd.Series([pd.Timestamp.max - pd.Timedelta(days=d) for d in (2, 1, 0)]).to_numpy()
+    times = native.astype(">M8[ns]")
+    assert apply_embargo(np.array([1, 2]), np.array([0]), times, times, embargo="3D").size == 0
+
+
+@pytest.mark.parametrize("dtype", ["m8[ns]", ">m8[ns]", "m8[s]"])
+def test_capped_windows_for_timedelta_times(dtype: str) -> None:
+    """Timedelta times near the int64 limit get timedelta window ends, not a type error."""
+    latest = np.iinfo(np.int64).max
+    times = np.array([latest - 30, latest - 20, latest - 10, latest - 5]).astype("m8[ns]")
+    times = times.astype(dtype) if dtype.endswith("[ns]") else times.view(dtype)
+    kept = apply_embargo(np.array([0, 2, 3]), np.array([1]), times, times, embargo="1D")
+    np.testing.assert_array_equal(kept, [0])
+
+
+def test_ordinary_timedelta_times_match_the_plain_window() -> None:
+    """Away from the limit, the capped ends equal ``starts + duration``."""
+    starts = pd.to_timedelta(np.arange(5), unit="D").to_numpy()
+    duration = pd.Timedelta("36h")
+    capped = _capped_window_ends(starts, duration)
+    assert capped.dtype == starts.dtype
+    np.testing.assert_array_equal(capped, starts + duration)
+    times = pd.Series(pd.to_timedelta(np.arange(6), unit="D"))
+    kept = apply_embargo(np.array([0, 2, 3, 4, 5]), np.array([1]), times, times, embargo="36h")
+    np.testing.assert_array_equal(kept, [0, 3, 4, 5])

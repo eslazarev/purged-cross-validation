@@ -46,7 +46,9 @@ class TrialSharpeRecorder:
     recorder accumulates them and reports the variance for
     [`deflated_sharpe_ratio`][purgedcv.deflated_sharpe_ratio]. If a trial has no such user
     attribute, the recorder falls back to that trial's objective ``value``.
-    Non-finite and missing values are ignored.
+    Non-finite and missing values are ignored. In that fallback, the
+    recorder skips trials that did not complete (for example pruned trials)
+    and trials of a multi-objective study, which have no single value.
 
     Args:
         attr: The ``trial.user_attrs`` key under which the Sharpe ratio is
@@ -85,7 +87,21 @@ class TrialSharpeRecorder:
         rather than raised: a callback that throws would abort the whole
         ``study.optimize`` run over a single malformed trial.
         """
-        raw = trial.user_attrs.get(self._attr, trial.value)
+        attrs = trial.user_attrs
+        if self._attr in attrs:
+            raw = attrs[self._attr]
+        else:
+            # trial.value raises RuntimeError in a multi-objective study, so
+            # read it only for a single-objective trial that completed. A
+            # pruned trial's value is its last intermediate report, not a
+            # Sharpe ratio.
+            values = getattr(trial, "values", None)
+            if values is not None and len(values) != 1:
+                return
+            state = getattr(trial, "state", None)
+            if state is not None and getattr(state, "name", "COMPLETE") != "COMPLETE":
+                return
+            raw = trial.value
         if raw is None:
             return
         try:

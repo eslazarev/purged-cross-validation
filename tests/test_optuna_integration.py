@@ -8,6 +8,7 @@ would otherwise pass.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import ClassVar
 
 import numpy as np
 import pytest
@@ -96,3 +97,40 @@ class TestTrialSharpeRecorder:
         returns = rng.normal(0.001, 0.01, 252)
         dsr = deflated_sharpe_ratio(returns, n_trials=rec.n_trials(), var_sharpe=rec.var_sharpe())
         assert 0.0 <= dsr <= 1.0
+
+
+def test_fallback_skips_multi_objective_trial() -> None:
+    """A multi-objective trial has no single value, so the fallback skips it."""
+    rec = TrialSharpeRecorder()
+    rec(study=None, trial=SimpleNamespace(value=0.5, values=[1.0, 2.0], user_attrs={}))
+    assert rec.n_trials() == 0
+
+
+def test_multi_objective_trial_with_attr_is_recorded() -> None:
+    """The attribute wins, so ``trial.value`` is never read."""
+
+    class MultiObjectiveTrial:
+        values = (1.0, 2.0)
+        user_attrs: ClassVar[dict[str, float]] = {"sharpe": 0.7}
+
+        @property
+        def value(self) -> float:
+            raise RuntimeError("multi-objective trial has no single value")
+
+    rec = TrialSharpeRecorder()
+    rec(study=None, trial=MultiObjectiveTrial())  # type: ignore[arg-type]
+    assert rec.sharpes().tolist() == [0.7]
+
+
+def test_fallback_skips_pruned_trial() -> None:
+    """A pruned trial's value is an intermediate report, not a Sharpe."""
+    rec = TrialSharpeRecorder()
+    pruned = SimpleNamespace(
+        value=123.0, values=[123.0], state=SimpleNamespace(name="PRUNED"), user_attrs={}
+    )
+    rec(study=None, trial=pruned)
+    complete = SimpleNamespace(
+        value=0.4, values=[0.4], state=SimpleNamespace(name="COMPLETE"), user_attrs={}
+    )
+    rec(study=None, trial=complete)
+    assert rec.sharpes().tolist() == [0.4]

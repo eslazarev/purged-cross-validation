@@ -14,6 +14,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import textwrap
+from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
@@ -105,3 +106,54 @@ def test_subprocess_fresh_interpreter_can_audit_splitter() -> None:
     )
     assert result.stdout.strip() == "OK"
     assert result.stderr == ""
+
+
+@pytest.mark.e2e
+def test_user_story_audit_after_retuning_purge_horizon(run_fresh: Callable[[str], None]) -> None:
+    """User Story: a researcher widens ``cv.purge_horizon`` on an existing
+    splitter, as sklearn-style ``set_params`` code does, and audits it again.
+    The audit must run and agree with the folds that ``split()`` yields."""
+    run_fresh("""\
+        import numpy as np
+        import pandas as pd
+        from purgedcv import PurgedKFold, audit_splitter
+
+        pred = pd.date_range("2024-01-01", periods=20, freq="D")
+        evalu = pred + pd.Timedelta(days=1)
+        X = np.zeros((20, 1))
+        cv = PurgedKFold(4, prediction_times=pred, evaluation_times=evalu, purge_horizon="1D")
+        for horizon in ("2D", None):
+            cv.purge_horizon = horizon
+            report = audit_splitter(cv, X)
+            sizes = [len(train) for train, _ in cv.split(X)]
+            assert report["final_train_size"].tolist() == sizes, horizon
+            assert report["final_overlap_fraction"].eq(0.0).all()
+        print("OK")
+        """)
+
+
+@pytest.mark.e2e
+def test_user_story_tz_aware_envelopes_are_naive_utc(run_fresh: Callable[[str], None]) -> None:
+    """User Story: a user with New York timestamps reads the audit envelopes
+    as documented: timezone-naive values in UTC."""
+    run_fresh("""\
+        import numpy as np
+        import pandas as pd
+        from purgedcv import PurgedKFold, audit_splitter
+
+        pred = pd.date_range("2024-01-01", periods=40, freq="D", tz="America/New_York")
+        cv = PurgedKFold(4, prediction_times=pred, evaluation_times=pred + pd.Timedelta(days=1))
+        report = audit_splitter(cv, np.zeros((40, 1)))
+        naive_utc = pred.tz_convert("UTC").tz_localize(None)
+        expected = {
+            "test_time_envelope_start": naive_utc[0],
+            "test_time_envelope_end": naive_utc[9] + pd.Timedelta(days=1),
+            "train_time_envelope_start": naive_utc[10],
+            "train_time_envelope_end": naive_utc[39] + pd.Timedelta(days=1),
+        }
+        for column, value in expected.items():
+            got = report.loc[0, column]
+            assert got.tzinfo is None, column
+            assert got == value, (column, got, value)
+        print("OK")
+        """)

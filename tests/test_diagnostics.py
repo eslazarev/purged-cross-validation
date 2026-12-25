@@ -380,3 +380,17 @@ def test_assert_groups_disjoint_string_numpy_groups() -> None:
 
     groups = np.array(["a", "a", "b", "b"])
     assert_groups_disjoint(np.array([0, 1]), np.array([2, 3]), groups)
+
+
+def test_embargo_assertion_uses_the_same_fraction_floor_as_apply_embargo() -> None:
+    """floor(100 * 0.29) is 29 rows in both apply_embargo and the assertion."""
+    pred = pd.Series(pd.date_range("2024-01-01", periods=100, freq="D"))
+    with pytest.raises(EmbargoViolationError, match="row 29"):
+        assert_embargo_respected(np.array([29]), np.array([0]), pred, pred, embargo_fraction=0.29)
+    assert_embargo_respected(np.array([30]), np.array([0]), pred, pred, embargo_fraction=0.29)
+
+
+def test_embargo_assertion_caps_window_at_latest_timestamp() -> None:
+    times = pd.Series([pd.Timestamp.max - pd.Timedelta(days=d) for d in (2, 1, 0)])
+    with pytest.raises(EmbargoViolationError, match="row 2"):
+        assert_embargo_respected(np.array([2]), np.array([0]), times, times, embargo="3D")

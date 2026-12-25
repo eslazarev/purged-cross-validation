@@ -116,3 +116,33 @@ class TestPathMetrics:
         df = path_metrics(paths)
         assert np.isnan(df.iloc[1]["sharpe"])
         assert not np.isnan(df.iloc[0]["sharpe"])
+
+
+def test_flat_path_reports_positive_zero_drawdown() -> None:
+    m = default_backtest_metrics(np.array([0.01, 0.02]))
+    assert m["max_drawdown"] == 0.0
+    assert not np.signbit(m["max_drawdown"])
+
+
+def test_constant_path_has_nan_sharpe() -> None:
+    """A float std of about 1e-17 must not turn into a Sharpe ratio near 1e16."""
+    assert np.isnan(default_backtest_metrics(np.full(3, 0.1))["sharpe"])
+    assert np.isnan(default_backtest_metrics(np.zeros(5))["sharpe"])
+
+
+@pytest.mark.parametrize("shape", [(1, 4), (4, 1)])
+def test_single_row_or_column_is_one_path(shape: tuple[int, int]) -> None:
+    path = np.array([0.01, -0.02, 0.03, 0.0])
+    assert default_backtest_metrics(path.reshape(shape)) == default_backtest_metrics(path)
+
+
+def test_rejects_matrix_of_paths() -> None:
+    """Flattening ``(n_paths, n_obs)`` would score several paths as one."""
+    with pytest.raises(ValueError, match=r"1-D series, got shape \(2, 2\)"):
+        default_backtest_metrics(np.array([[0.01, 0.02], [-0.03, 0.01]]))
+
+
+def test_tiny_real_spread_has_a_sharpe_ratio() -> None:
+    """A spread of 1e-10 is far above float noise, so the path is not constant."""
+    sharpe = default_backtest_metrics(np.array([1.0, 1.0 + 1e-10]))["sharpe"]
+    assert np.isfinite(sharpe) and sharpe > 0

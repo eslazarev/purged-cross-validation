@@ -6,6 +6,8 @@ chapter 7 section 7.4.2.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pandas as pd
 
@@ -14,6 +16,23 @@ from purgedcv._time import HorizonLike, _coerce_and_validate_times, parse_horizo
 from purgedcv._validation import _validate_integer, _validate_positional_indices
 
 from ._typing import NDArrayAny, TimesLike
+
+_FLOAT_NOISE_ULPS = 4
+_INT64_MAX = int(np.iinfo(np.int64).max)
+_ATTOSECONDS_PER_NS = 10**9
+_ATTOSECONDS_PER_UNIT = {
+    "W": 7 * 86_400 * 10**18,
+    "D": 86_400 * 10**18,
+    "h": 3_600 * 10**18,
+    "m": 60 * 10**18,
+    "s": 10**18,
+    "ms": 10**15,
+    "us": 10**12,
+    "ns": 10**9,
+    "ps": 10**6,
+    "fs": 10**3,
+    "as": 1,
+}
 
 
 def _validate_embargo_modes(
@@ -166,7 +185,7 @@ def _embargo_indices(
         return np.asarray(train_idx)
 
     if fraction is not None:
-        observations = int(n_samples * fraction)
+        observations = _fraction_embargo_rows(n_samples, fraction)
     if observations is not None:
         in_embargo = _positional_embargo_mask(train_idx, test_idx, observations)
         kept: NDArrayAny = train_idx[~in_embargo]
@@ -179,7 +198,59 @@ def _embargo_indices(
 
     train_pred = prediction_times[train_idx]
     embargo_starts = evaluation_times[test_idx]
-    embargo_ends = evaluation_times[test_idx] + duration
+    embargo_ends = _embargo_window_ends(embargo_starts, duration)
     in_embargo = points_in_any_closed_interval(train_pred, embargo_starts, embargo_ends)
     kept_by_time: NDArrayAny = train_idx[~in_embargo]
     return kept_by_time
+
+
+def _fraction_embargo_rows(n_samples: int, fraction: float) -> int:
+    """Return ``floor(n_samples * fraction)``, the documented row count.
+
+    The binary product can land just below a whole number
+    (``100 * 0.29 == 28.999999999999996``), and a plain floor would then
+    embargo one row fewer than the user asked for.
+    """
+    product = n_samples * fraction
+    above = math.ceil(product)
+    # The rounding error of the product is a few ulps, so only a product
+    # that close below a whole number counts as that number.
+    if above - product <= _FLOAT_NOISE_ULPS * math.ulp(product):
+        return above
+    return math.floor(product)
+
+
+def _embargo_window_ends(starts: NDArrayAny, duration: pd.Timedelta) -> NDArrayAny:
+    """Return ``starts + duration``, capped at the latest time the dtype can hold.
+
+    A window that would run past that time ends there instead of raising
+    ``OverflowError``: no prediction time can lie beyond it anyway.
+    """
+    try:
+        ends: NDArrayAny = starts + duration
+        return ends
+    except OverflowError:
+        return _capped_window_ends(starts, duration)
+
+
+def _capped_window_ends(starts: NDArrayAny, duration: pd.Timedelta) -> NDArrayAny:
+    """Add ``duration`` in the integer ticks of the dtype of ``starts``, capped at its maximum.
+
+    The sum stays in the unit of ``starts``: subtracting a nanosecond
+    ``pd.Timedelta`` from the latest ``datetime64[s]`` time would cast it to
+    nanoseconds first, and that cast overflows. Working on native-endian
+    ticks also keeps a big-endian dtype from reading the cap as 1969.
+    The dtype kind stays the same, so timedelta times get timedelta ends.
+    """
+    unit, count = np.datetime_data(starts.dtype)
+    native = np.dtype(f"{starts.dtype.kind}8[{count}{unit}]")
+    ticks = starts.astype(native).view(np.int64)
+    # Rounding the duration down to whole ticks is exact here: every time in
+    # this dtype is a whole number of ticks.
+    remaining = duration.value * _ATTOSECONDS_PER_NS // (_ATTOSECONDS_PER_UNIT[unit] * count)
+    while remaining > 0 and (ticks < _INT64_MAX).any():
+        step = min(remaining, _INT64_MAX)
+        ticks = np.where(ticks <= _INT64_MAX - step, ticks + step, _INT64_MAX)
+        remaining -= step
+    capped: NDArrayAny = ticks.view(native)
+    return capped
