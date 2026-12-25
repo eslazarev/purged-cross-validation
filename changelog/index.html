@@ -2460,6 +2460,34 @@ Plan is listed under the published version it shipped in.</p>
   reported an overlap for a zero-length interval inside another interval.
   This is a behavior change for code that calls <code>horizons_overlap</code> directly.
   Purge, embargo and the folds do not change.</li>
+<li><code>audit_splitter</code> parses <code>purge_horizon</code> the same way <code>split()</code> does.
+  Before, it raised <code>UFuncTypeError</code> when you set <code>cv.purge_horizon</code> to a
+  string such as <code>"2D"</code> or to <code>None</code> after construction. The docstring and
+  the quickstart now state that the time-envelope columns are naive UTC
+  values when the bound times are timezone-aware.</li>
+<li><code>embargo_fraction</code> embargoes <code>floor(n_samples * fraction)</code> rows even when
+  the float product lands just below a whole number. Before, 100 rows with
+  <code>embargo_fraction=0.29</code> embargoed 28 rows, not 29. <code>apply_embargo</code>, the
+  splitters and <code>assert_embargo_respected</code> use the same rule.</li>
+<li>A duration embargo that runs past the latest representable time now ends
+  at that time, also for coarse units such as <code>datetime64[s]</code>, for
+  big-endian times and for <code>timedelta64</code> times. Before, <code>apply_embargo</code> and <code>assert_embargo_respected</code>
+  raised <code>OverflowError</code> near <code>pd.Timestamp.max</code>.</li>
+<li><code>default_backtest_metrics</code>, <code>probabilistic_sharpe_ratio</code> and the deflated
+  Sharpe functions reject a matrix of several paths. A <code>(1, n)</code> or <code>(n, 1)</code>
+  array is still one path. Before, a matrix was flattened and scored as one
+  joined path without an error.</li>
+<li><code>default_backtest_metrics</code> reports <code>max_drawdown</code> as <code>0.0</code>, not <code>-0.0</code>,
+  for a path with no drawdown. It reports a NaN Sharpe ratio for a constant
+  path, that is a path whose values are all equal. Before, float noise in
+  the standard deviation gave a Sharpe ratio near <code>1e16</code>.</li>
+<li><code>deflated_sharpe_ratio</code> and <code>minimum_backtest_length</code> stay finite for a
+  very large <code>n_trials</code>, such as <code>10**16</code> or <code>10**308</code>. Before, the
+  benchmark became infinite and the call raised <code>ValueError</code> or
+  <code>OverflowError</code>.</li>
+<li><code>TrialSharpeRecorder</code> no longer aborts a multi-objective study when a
+  trial has no Sharpe attribute, and it does not record a pruned trial's
+  last intermediate report as a Sharpe ratio.</li>
 </ul>
 <h3 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h3>
 <ul>

@@ -95,7 +95,7 @@ TrialSharpeRecorder(attr: str = 'sharpe')
 
 Optuna study callback that collects per-trial Sharpe ratios.
 
-Pass an instance as a callback to `study.optimize` and store each trial's Sharpe in a user attribute (default key `"sharpe"`); the recorder accumulates them and reports the variance for deflated_sharpe_ratio. If a trial has no such user attribute, the recorder falls back to that trial's objective `value`. Non-finite and missing values are ignored.
+Pass an instance as a callback to `study.optimize` and store each trial's Sharpe in a user attribute (default key `"sharpe"`); the recorder accumulates them and reports the variance for deflated_sharpe_ratio. If a trial has no such user attribute, the recorder falls back to that trial's objective `value`. Non-finite and missing values are ignored. In that fallback, the recorder skips trials that did not complete (for example pruned trials) and trials of a multi-objective study, which have no single value.
 
 Parameters:
 

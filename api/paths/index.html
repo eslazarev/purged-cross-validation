@@ -1450,7 +1450,8 @@ annualisation. Ignored when a custom <code>metric_fn</code> is given
         <p>Summarise one path of per-period returns.</p>
 <p>Non-finite entries (for example NaN from a fold that could not be fit)
 are dropped before the statistics are computed. A path with fewer than
-two finite returns yields all-NaN metrics.</p>
+two finite returns yields all-NaN metrics. A constant path has no
+variance, so its Sharpe ratio is NaN.</p>
 <p>Returns are treated as <strong>additive</strong> (equity curve = cumulative sum), the
 convention for log returns. For simple returns supply a custom metric.</p>
 
@@ -1475,7 +1476,8 @@ convention for log returns. For simple returns supply a custom metric.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>1-D per-period return series.</p>
+                <p>1-D per-period return series. A <code>(1, n)</code> or <code>(n, 1)</code>
+array is flattened.</p>
               </div>
             </td>
             <td>
@@ -1561,6 +1563,30 @@ total return.</p>
             <td>
               <div class="doc-md-description">
                 <p><code>max_drawdown</code>; sort descending, not ascending.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="ValueError">ValueError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>if <code>path</code> is a matrix of several paths. Use
+<a class="autorefs autorefs-internal" title="purgedcv.path_metrics" href="#purgedcv.path_metrics"><code>path_metrics</code></a> for that.</p>
               </div>
             </td>
           </tr>

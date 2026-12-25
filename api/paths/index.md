@@ -129,16 +129,16 @@ default_backtest_metrics(path: NDArrayAny, *, bars_per_year: int | None = None) 
 
 Summarise one path of per-period returns.
 
-Non-finite entries (for example NaN from a fold that could not be fit) are dropped before the statistics are computed. A path with fewer than two finite returns yields all-NaN metrics.
+Non-finite entries (for example NaN from a fold that could not be fit) are dropped before the statistics are computed. A path with fewer than two finite returns yields all-NaN metrics. A constant path has no variance, so its Sharpe ratio is NaN.
 
 Returns are treated as **additive** (equity curve = cumulative sum), the convention for log returns. For simple returns supply a custom metric.
 
 Parameters:
 
-| Name            | Type         | Description                   | Default                                                                                                                                                                  |
-| --------------- | ------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `path`          | `NDArrayAny` | 1-D per-period return series. | *required*                                                                                                                                                               |
-| `bars_per_year` | \`int        | None\`                        | If given, the Sharpe ratio is annualised by sqrt(bars_per_year) and Calmar uses the annualised mean return. If None, Sharpe is per-bar and Calmar uses the total return. |
+| Name            | Type         | Description                                                          | Default                                                                                                                                                                  |
+| --------------- | ------------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `path`          | `NDArrayAny` | 1-D per-period return series. A (1, n) or (n, 1) array is flattened. | *required*                                                                                                                                                               |
+| `bars_per_year` | \`int        | None\`                                                               | If given, the Sharpe ratio is annualised by sqrt(bars_per_year) and Calmar uses the annualised mean return. If None, Sharpe is per-bar and Calmar uses the total return. |
 
 Returns:
 
@@ -149,6 +149,12 @@ Returns:
 | `dict[str, float]` | signed value: 0.30 means a 30% peak-to-trough drawdown (not |
 | `dict[str, float]` | -0.30). So the worst path is the one with the largest       |
 | `dict[str, float]` | max_drawdown; sort descending, not ascending.               |
+
+Raises:
+
+| Type         | Description                                                      |
+| ------------ | ---------------------------------------------------------------- |
+| `ValueError` | if path is a matrix of several paths. Use path_metrics for that. |
 
 Examples:
 

@@ -1317,7 +1317,37 @@ match the times bound to <code>cv</code>; feature values are not inspected.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p><code>groups_disjoint</code> (<code>None</code> when no groups are bound).</p>
+                <p><code>groups_disjoint</code> (<code>None</code> when no groups are bound). The four</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="pandas.DataFrame">DataFrame</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>time-envelope columns are timezone-naive. When the bound times are</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="pandas.DataFrame">DataFrame</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>timezone-aware, the envelopes are in UTC, so compare them with</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="pandas.DataFrame">DataFrame</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>times.tz_convert("UTC").tz_localize(None)</code>.</p>
               </div>
             </td>
           </tr>

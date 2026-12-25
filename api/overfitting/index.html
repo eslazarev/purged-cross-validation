@@ -1661,7 +1661,9 @@ trial's Sharpe in a user attribute (default key <code>"sharpe"</code>); the
 recorder accumulates them and reports the variance for
 <a class="autorefs autorefs-internal" title="purgedcv.deflated_sharpe_ratio" href="../metrics/#purgedcv.deflated_sharpe_ratio"><code>deflated_sharpe_ratio</code></a>. If a trial has no such user
 attribute, the recorder falls back to that trial's objective <code>value</code>.
-Non-finite and missing values are ignored.</p>
+Non-finite and missing values are ignored. In that fallback, the
+recorder skips trials that did not complete (for example pruned trials)
+and trials of a multi-objective study, which have no single value.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>

@@ -113,7 +113,7 @@ print(report[[
 
 For built-in splitters, `final_overlap_fraction` should be zero and `temporal_leakage_free` true. On an empty train set that truth is vacuous, so check `train_nonempty` before treating a fold as usable. A sliding `WalkForwardSplit` performs its window truncation during finalization, hence the count appears under `rows_removed_by_finalization`. Built-in splitters never add rows there; a positive `rows_added_by_finalization` flags a custom finalizer that introduced or swapped indices.
 
-The four time-envelope columns are outer bounds, not claims that the rows form one continuous window. CPCV folds can have several disjoint blocks whose train and test envelopes overlap while the actual horizons remain clean; use `train_block_count`, `test_block_count`, and `final_overlap_fraction` together. Subclasses that override `split()` cannot be audited and raise a clear error; customize the documented internal hooks instead. Malformed inputs and final indices also fail validation normally.
+The four time-envelope columns are outer bounds, not claims that the rows form one continuous window. CPCV folds can have several disjoint blocks whose train and test envelopes overlap while the actual horizons remain clean; use `train_block_count`, `test_block_count`, and `final_overlap_fraction` together. The envelope values carry no timezone. If the bound times are timezone-aware, the envelopes are in UTC. Subclasses that override `split()` cannot be audited and raise a clear error; customize the documented internal hooks instead. Malformed inputs and final indices also fail validation normally.
 
 ### Sample weights
 

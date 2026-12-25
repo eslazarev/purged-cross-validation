@@ -232,7 +232,7 @@ print(report[[
 
 For built-in splitters, `final_overlap_fraction` should be zero and `temporal_leakage_free` true. On an empty train set that truth is vacuous, so check `train_nonempty` before treating a fold as usable. A sliding `WalkForwardSplit` performs its window truncation during finalization, hence the count appears under `rows_removed_by_finalization`. Built-in splitters never add rows there; a positive `rows_added_by_finalization` flags a custom finalizer that introduced or swapped indices.
 
-The four time-envelope columns are outer bounds, not claims that the rows form one continuous window. CPCV folds can have several disjoint blocks whose train and test envelopes overlap while the actual horizons remain clean; use `train_block_count`, `test_block_count`, and `final_overlap_fraction` together. Subclasses that override `split()` cannot be audited and raise a clear error; customize the documented internal hooks instead. Malformed inputs and final indices also fail validation normally.
+The four time-envelope columns are outer bounds, not claims that the rows form one continuous window. CPCV folds can have several disjoint blocks whose train and test envelopes overlap while the actual horizons remain clean; use `train_block_count`, `test_block_count`, and `final_overlap_fraction` together. The envelope values carry no timezone. If the bound times are timezone-aware, the envelopes are in UTC. Subclasses that override `split()` cannot be audited and raise a clear error; customize the documented internal hooks instead. Malformed inputs and final indices also fail validation normally.
 
 ### Sample weights
 
@@ -784,7 +784,10 @@ Returns:
 | `DataFrame` | removed at purge, embargo, and finalization; indices added by custom   |
 | `DataFrame` | finalization; candidate and final temporal-overlap fractions;          |
 | `DataFrame` | contiguous block counts; outer train/test time envelopes; and          |
-| `DataFrame` | groups_disjoint (None when no groups are bound).                       |
+| `DataFrame` | groups_disjoint (None when no groups are bound). The four              |
+| `DataFrame` | time-envelope columns are timezone-naive. When the bound times are     |
+| `DataFrame` | timezone-aware, the envelopes are in UTC, so compare them with         |
+| `DataFrame` | times.tz_convert("UTC").tz_localize(None).                             |
 
 Raises:
 
@@ -1392,7 +1395,7 @@ TrialSharpeRecorder(attr: str = 'sharpe')
 
 Optuna study callback that collects per-trial Sharpe ratios.
 
-Pass an instance as a callback to `study.optimize` and store each trial's Sharpe in a user attribute (default key `"sharpe"`); the recorder accumulates them and reports the variance for deflated_sharpe_ratio. If a trial has no such user attribute, the recorder falls back to that trial's objective `value`. Non-finite and missing values are ignored.
+Pass an instance as a callback to `study.optimize` and store each trial's Sharpe in a user attribute (default key `"sharpe"`); the recorder accumulates them and reports the variance for deflated_sharpe_ratio. If a trial has no such user attribute, the recorder falls back to that trial's objective `value`. Non-finite and missing values are ignored. In that fallback, the recorder skips trials that did not complete (for example pruned trials) and trials of a multi-objective study, which have no single value.
 
 Parameters:
 
@@ -1605,16 +1608,16 @@ default_backtest_metrics(path: NDArrayAny, *, bars_per_year: int | None = None) 
 
 Summarise one path of per-period returns.
 
-Non-finite entries (for example NaN from a fold that could not be fit) are dropped before the statistics are computed. A path with fewer than two finite returns yields all-NaN metrics.
+Non-finite entries (for example NaN from a fold that could not be fit) are dropped before the statistics are computed. A path with fewer than two finite returns yields all-NaN metrics. A constant path has no variance, so its Sharpe ratio is NaN.
 
 Returns are treated as **additive** (equity curve = cumulative sum), the convention for log returns. For simple returns supply a custom metric.
 
 Parameters:
 
-| Name            | Type         | Description                   | Default                                                                                                                                                                  |
-| --------------- | ------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `path`          | `NDArrayAny` | 1-D per-period return series. | *required*                                                                                                                                                               |
-| `bars_per_year` | \`int        | None\`                        | If given, the Sharpe ratio is annualised by sqrt(bars_per_year) and Calmar uses the annualised mean return. If None, Sharpe is per-bar and Calmar uses the total return. |
+| Name            | Type         | Description                                                          | Default                                                                                                                                                                  |
+| --------------- | ------------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `path`          | `NDArrayAny` | 1-D per-period return series. A (1, n) or (n, 1) array is flattened. | *required*                                                                                                                                                               |
+| `bars_per_year` | \`int        | None\`                                                               | If given, the Sharpe ratio is annualised by sqrt(bars_per_year) and Calmar uses the annualised mean return. If None, Sharpe is per-bar and Calmar uses the total return. |
 
 Returns:
 
@@ -1625,6 +1628,12 @@ Returns:
 | `dict[str, float]` | signed value: 0.30 means a 30% peak-to-trough drawdown (not |
 | `dict[str, float]` | -0.30). So the worst path is the one with the largest       |
 | `dict[str, float]` | max_drawdown; sort descending, not ascending.               |
+
+Raises:
+
+| Type         | Description                                                      |
+| ------------ | ---------------------------------------------------------------- |
+| `ValueError` | if path is a matrix of several paths. Use path_metrics for that. |
 
 Examples:
 

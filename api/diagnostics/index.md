@@ -38,7 +38,10 @@ Returns:
 | `DataFrame` | removed at purge, embargo, and finalization; indices added by custom   |
 | `DataFrame` | finalization; candidate and final temporal-overlap fractions;          |
 | `DataFrame` | contiguous block counts; outer train/test time envelopes; and          |
-| `DataFrame` | groups_disjoint (None when no groups are bound).                       |
+| `DataFrame` | groups_disjoint (None when no groups are bound). The four              |
+| `DataFrame` | time-envelope columns are timezone-naive. When the bound times are     |
+| `DataFrame` | timezone-aware, the envelopes are in UTC, so compare them with         |
+| `DataFrame` | times.tz_convert("UTC").tz_localize(None).                             |
 
 Raises:
 
