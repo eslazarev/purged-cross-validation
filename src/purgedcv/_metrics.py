@@ -637,8 +637,11 @@ def effective_n_trials(trial_sharpes: NDArrayAny, method: str = "autocorr") -> i
     n = arr.size
     if n < 3:
         return int(n)  # too few points to estimate autocorrelation
-    centered = arr - arr.mean()
-    var = float(np.dot(centered, centered))
+    # Some BLAS builds warn on overflow in dot and others do not, so silence
+    # the warning and let the isfinite check below raise the error.
+    with np.errstate(over="ignore", invalid="ignore"):
+        centered = arr - arr.mean()
+        var = float(np.dot(centered, centered))
     if not np.isfinite(var):
         raise ValueError(
             "trial_sharpes values are too large to estimate autocorrelation; rescale them."
