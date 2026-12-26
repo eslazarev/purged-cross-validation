@@ -963,7 +963,7 @@ project's CHANGELOG.</p>
         direction TB
         splitters["Splitters · sklearn protocol&lt;br/&gt;WalkForwardSplit (D5.1)&lt;br/&gt;PurgedKFold (D5.2)&lt;br/&gt;PurgedGroupKFold (D5.3)&lt;br/&gt;CombinatorialPurgedCV (D5.4)"]
         paths["reconstruct_paths /&lt;br/&gt;backtest_paths (D6)"]
-        metrics["Statistical metrics (D7)&lt;br/&gt;probabilistic_sharpe_ratio&lt;br/&gt;deflated_sharpe_ratio&lt;br/&gt;min_track_record_length"]
+        metrics["Statistical metrics (D7)&lt;br/&gt;probabilistic_sharpe_ratio&lt;br/&gt;deflated_sharpe_ratio&lt;br/&gt;min_track_record_length&lt;br/&gt;minimum_backtest_length&lt;br/&gt;effective_n_trials"]
         diagnostics["Diagnostics (D8)&lt;br/&gt;audit_splitter&lt;br/&gt;compute_overlap_fraction&lt;br/&gt;assert_no_temporal_leakage&lt;br/&gt;assert_groups_disjoint&lt;br/&gt;assert_embargo_respected"]
     end
 
@@ -1036,11 +1036,12 @@ project's CHANGELOG.</p>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>├── _intervals.py        half-open / closed interval merges
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>├── _time.py             HorizonLike, parse_horizon, validate_times, horizons_overlap
 <a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>├── _metrics.py          probabilistic_sharpe_ratio, deflated_sharpe_ratio,
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>│                        min_track_record_length
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>├── _typing.py           ArrayLike1D, NDArrayAny, TimesLike
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>├── diagnostics.py       public assertions and per-fold audit report
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>├── exceptions.py        TemporalCVError tree
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>└── py.typed             PEP 561 marker — the package is fully typed
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>│                        min_track_record_length, minimum_backtest_length,
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>│                        effective_n_trials
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>├── _typing.py           ArrayLike1D, NDArrayAny, TimesLike
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>├── diagnostics.py       public assertions and per-fold audit report
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>├── exceptions.py        TemporalCVError tree
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>└── py.typed             PEP 561 marker — the package is fully typed
 </code></pre></div>
 <p>Wheel contents follow exactly this layout; <code>tools/</code> and <code>examples/</code>
 ride along with the source distribution but are not packaged.</p>

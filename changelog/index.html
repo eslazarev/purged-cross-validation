@@ -2438,7 +2438,8 @@ Plan is listed under the published version it shipped in.</p>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>min_track_record_length</code> raises <code>ValueError</code> instead of a bare
-  <code>OverflowError</code> when <code>observed_sharpe</code> is so large that its square overflows.</li>
+  <code>OverflowError</code> when <code>observed_sharpe</code> is so large that its square overflows.
+  This also holds for <code>alpha &gt;= 0.5</code>.</li>
 <li>The LCL example links to the benchmark summary and explains that the
   results cover 20 samples of 60 households each. The reproduction command
   includes the required <code>--raw-dir</code> argument.</li>
@@ -2474,7 +2475,33 @@ Plan is listed under the published version it shipped in.</p>
 <li>A duration embargo that runs past the latest representable time now ends
   at that time, also for coarse units such as <code>datetime64[s]</code>, for
   big-endian times and for <code>timedelta64</code> times. Before, <code>apply_embargo</code> and <code>assert_embargo_respected</code>
-  raised <code>OverflowError</code> near <code>pd.Timestamp.max</code>.</li>
+  raised <code>OverflowError</code> near <code>pd.Timestamp.max</code>, and pandas 3.1 raised
+  <code>OutOfBoundsDatetime</code> or <code>OutOfBoundsTimedelta</code>. Under pandas 3.1, a
+  nanosecond embargo on <code>datetime64[s]</code> times before 1678 also raised
+  <code>OutOfBoundsDatetime</code>.</li>
+<li>When such a window end is computed in the unit of <code>evaluation_times</code>, an
+  embargo that is not a whole number of that unit now rounds up. Before, it
+  rounded down, so a <code>prediction_times</code> row in a finer unit could stay in
+  training inside the embargo.</li>
+<li><code>parse_horizon</code> rejects a calendar unit after a count, such as <code>"1MS"</code>,
+  <code>"2MS"</code> or <code>"1M"</code>, as calendar-ambiguous. Before, pandas read <code>"1MS"</code> as
+  one millisecond, so <code>purge_horizon="1MS"</code> purged almost nothing.
+  Lowercase <code>"1ms"</code> is still one millisecond.</li>
+<li><code>parse_horizon(pd.NaT)</code> raises <code>ValueError</code>, like the string <code>"NaT"</code>.
+  Before, a splitter or diagnostic given <code>purge_horizon=pd.NaT</code> raised
+  <code>TypeError</code>. <code>float("nan")</code>, <code>pd.NA</code> and <code>np.datetime64("NaT")</code> raise
+  the same <code>ValueError</code>, also as <code>embargo</code>.</li>
+<li><code>min_track_record_length</code> rejects moments that make the PSR denominator
+  non-positive for every <code>alpha</code>. Before, <code>alpha &gt;= 0.5</code> returned <code>2.0</code>
+  for such moments.</li>
+<li><code>minimum_backtest_length</code> returns <code>inf</code> for a very small <code>target_sharpe</code>
+  such as <code>1e-200</code> instead of raising <code>OverflowError</code>. An invalid
+  <code>n_trials</code> in <code>minimum_backtest_length</code>, <code>deflated_sharpe_ratio</code> and
+  <code>deflated_sharpe_ratio_full</code> now gives the same message as the
+  splitters, <code>n_trials must be at least 1</code>.</li>
+<li><code>effective_n_trials</code> raises a clear <code>ValueError</code> when the values are so
+  large that their variance overflows. Before, it raised
+  <code>cannot convert float NaN to integer</code>.</li>
 <li><code>default_backtest_metrics</code>, <code>probabilistic_sharpe_ratio</code> and the deflated
   Sharpe functions reject a matrix of several paths. A <code>(1, n)</code> or <code>(n, 1)</code>
   array is still one path. Before, a matrix was flattened and scored as one

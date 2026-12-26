@@ -187,7 +187,7 @@ True
 min_track_record_length(observed_sharpe: float, target_sharpe: float, alpha: float, skew: float, kurtosis: float) -> float
 ```
 
-Minimum sample size such that PSR(target_sharpe) >= 1 - alpha.
+Minimum number of observations such that PSR(target_sharpe) >= 1 - alpha.
 
 Inverts the probabilistic_sharpe_ratio formula for `n`:
 
@@ -199,13 +199,13 @@ Bailey & Lopez de Prado (2012, Eq. 11).
 
 Parameters:
 
-| Name              | Type    | Description                                              | Default    |
-| ----------------- | ------- | -------------------------------------------------------- | ---------- |
-| `observed_sharpe` | `float` | The sample Sharpe ratio you actually observed.           | *required* |
-| `target_sharpe`   | `float` | The benchmark you want to beat with confidence.          | *required* |
-| `alpha`           | `float` | Significance level in (0, 1). PSR must meet 1 - alpha.   | *required* |
-| `skew`            | `float` | Sample skew of the return distribution.                  | *required* |
-| `kurtosis`        | `float` | Sample kurtosis (NOT excess) of the return distribution. | *required* |
+| Name              | Type    | Description                                                                                                                                                 | Default    |
+| ----------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `observed_sharpe` | `float` | The sample Sharpe ratio you actually observed, per observation (not annualised). Divide an annualised Sharpe by sqrt(bars_per_year) first.                  | *required* |
+| `target_sharpe`   | `float` | The benchmark you want to beat with confidence, in the same per-observation unit.                                                                           | *required* |
+| `alpha`           | `float` | Significance level in (0, 1). PSR must meet 1 - alpha.                                                                                                      | *required* |
+| `skew`            | `float` | Sample skew of the return distribution.                                                                                                                     | *required* |
+| `kurtosis`        | `float` | Sample kurtosis (NOT excess) of the return distribution, 3.0 for normal returns. scipy.stats.kurtosis returns excess kurtosis unless you pass fisher=False. | *required* |
 
 Returns:
 
@@ -215,13 +215,15 @@ Returns:
 |         | `float` | observed_sharpe \<= target_sharpe no finite track record can |
 |         | `float` | establish the gap, so the answer is math.inf rather than an  |
 | `error` | `float` | "no length is long enough" is a well-defined result. Wrap    |
-|         | `float` | in int(...) for a count when the value is finite.            |
+|         | `float` | in int(...) for a count when the value is finite. For        |
+|         | `float` | alpha >= 0.5 the result is the floor of 2.0, the shortest    |
+|         | `float` | length PSR accepts.                                          |
 
 Raises:
 
-| Type         | Description                                                                                                                         |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `ValueError` | if any scalar input is non-finite, if alpha not in (0, 1), or if the higher moments are too extreme for the Gaussian approximation. |
+| Type         | Description                                                                                                                                                                                                                      |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ValueError` | if any scalar input is non-finite, if alpha not in (0, 1), if alpha is too small for a finite normal quantile, if the higher moments are too extreme for the Gaussian approximation, or if the inputs imply a non-finite length. |
 
 Examples:
 
@@ -273,7 +275,8 @@ Returns:
 | `float` | The minimum backtest length in years, as a float. Multiply by       |
 | `float` | the number of observations per year for a length in observations. A |
 | `float` | single trial (n_trials == 1) involves no selection, so the bound    |
-| `float` | is 0.0.                                                             |
+| `float` | is 0.0. The result is inf if target_sharpe is so small              |
+| `float` | that the square of the ratio overflows a float.                     |
 
 Raises:
 
@@ -307,7 +310,7 @@ Estimate the number of *independent* trials behind a correlated search.
 
 deflated_sharpe_ratio assumes the `n_trials` candidates were drawn independently. Sequential samplers (Optuna's TPE, CMA-ES) draw each trial conditioned on the previous ones, so the trials are autocorrelated and the raw count overstates how many independent bets were really placed. Feeding the raw count inflates the deflated benchmark and makes DSR needlessly conservative (often numerically zero). This returns a smaller effective count to pass to deflated_sharpe_ratio instead.
 
-The estimate is the run length divided by the integrated autocorrelation time of the trial-performance series: `n_eff = n / (1 + 2 * sum_k rho_k)`, summing the autocorrelations `rho_k` until the first non-positive lag (the initial-positive-sequence truncation, Geyer 1992). It is a **heuristic**: it depends on the truncation rule and assumes the trial order reflects the sampler's dependence, so treat the result as an order-of-magnitude correction, not an exact figure.
+The estimate is the run length divided by the integrated autocorrelation time of the trial-performance series: `n_eff = n / (1 + 2 * sum_k rho_k)`, summing the autocorrelations `rho_k` until the first non-positive autocorrelation. That rule is simpler than the initial positive sequence of Geyer (1992), which truncates on sums of lag pairs. It is a **heuristic**: it depends on the truncation rule and assumes the trial order reflects the sampler's dependence, so treat the result as an order-of-magnitude correction, not an exact figure.
 
 Parameters:
 
@@ -327,9 +330,9 @@ Returns:
 
 Raises:
 
-| Type         | Description                                                            |
-| ------------ | ---------------------------------------------------------------------- |
-| `ValueError` | on an unknown method, an empty or non-1-D array, or non-finite values. |
+| Type         | Description                                                                                                           |
+| ------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `ValueError` | on an unknown method, an empty or non-1-D array, non-finite values, or values so large that their variance overflows. |
 
 Examples:
 

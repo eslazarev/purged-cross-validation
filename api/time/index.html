@@ -1201,11 +1201,12 @@ with their own default semantics.</p>
     <div class="doc doc-contents first">
 
         <p>Coerce a horizon-like input to a non-negative <code>pd.Timedelta</code>.</p>
-<p>Accepts pandas offset strings (<code>"2D"</code>, <code>"6h"</code>, <code>"30min"</code>),
+<p>Accepts pandas duration strings (<code>"2D"</code>, <code>"6h"</code>, <code>"30min"</code>),
 <code>pd.Timedelta</code>, <code>datetime.timedelta</code>, and <code>numpy.timedelta64</code>.
 Rejects missing/<code>NaT</code> values, negative durations, and
-calendar-ambiguous offsets such as <code>"M"</code> (month) or <code>"Y"</code> (year),
-which do not represent a fixed duration in seconds.</p>
+calendar-ambiguous units such as <code>"M"</code> (month), <code>"Y"</code> (year) or
+<code>"MS"</code> (month start), with or without a count such as <code>"1MS"</code>.
+These units do not represent a fixed duration in seconds.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -1283,7 +1284,8 @@ which do not represent a fixed duration in seconds.</p>
             <td>
               <div class="doc-md-description">
                 <p>if the input is missing/<code>NaT</code>, negative, or a
-calendar-ambiguous string.</p>
+calendar-ambiguous string. <code>pd.NaT</code>, <code>pd.NA</code> and <code>NaN</code>
+raise <code>ValueError</code> too.</p>
               </div>
             </td>
           </tr>
@@ -1335,6 +1337,40 @@ is symmetric in its arguments.</p>
 nothing, not even an interval that contains its instant. Purge and the
 leakage diagnostics apply the same rule. As a result,
 <code>evaluation_times == prediction_times</code> purges no rows.</p>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="ValueError">ValueError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>if any endpoint is <code>NaT</code>, or if an end falls before
+its start.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="TypeError">TypeError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>if timezone-aware and timezone-naive endpoints are mixed.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
 <p><span class="doc-section-title">Examples:</span></p>

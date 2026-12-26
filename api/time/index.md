@@ -48,7 +48,7 @@ parse_horizon(value: HorizonLike) -> pd.Timedelta
 
 Coerce a horizon-like input to a non-negative `pd.Timedelta`.
 
-Accepts pandas offset strings (`"2D"`, `"6h"`, `"30min"`), `pd.Timedelta`, `datetime.timedelta`, and `numpy.timedelta64`. Rejects missing/`NaT` values, negative durations, and calendar-ambiguous offsets such as `"M"` (month) or `"Y"` (year), which do not represent a fixed duration in seconds.
+Accepts pandas duration strings (`"2D"`, `"6h"`, `"30min"`), `pd.Timedelta`, `datetime.timedelta`, and `numpy.timedelta64`. Rejects missing/`NaT` values, negative durations, and calendar-ambiguous units such as `"M"` (month), `"Y"` (year) or `"MS"` (month start), with or without a count such as `"1MS"`. These units do not represent a fixed duration in seconds.
 
 Parameters:
 
@@ -64,10 +64,10 @@ Returns:
 
 Raises:
 
-| Type         | Description                                                            |
-| ------------ | ---------------------------------------------------------------------- |
-| `ValueError` | if the input is missing/NaT, negative, or a calendar-ambiguous string. |
-| `TypeError`  | if the input is not one of the supported types.                        |
+| Type         | Description                                                                                                        |
+| ------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `ValueError` | if the input is missing/NaT, negative, or a calendar-ambiguous string. pd.NaT, pd.NA and NaN raise ValueError too. |
+| `TypeError`  | if the input is not one of the supported types.                                                                    |
 
 Examples:
 
@@ -90,6 +90,13 @@ Return `True` iff half-open intervals `[a_start, a_end)` and `[b_start, b_end)` 
 Touching intervals (`a_end == b_start`) do NOT overlap. The function is symmetric in its arguments.
 
 A zero-length interval (`start == end`) is empty, so it overlaps nothing, not even an interval that contains its instant. Purge and the leakage diagnostics apply the same rule. As a result, `evaluation_times == prediction_times` purges no rows.
+
+Raises:
+
+| Type         | Description                                                  |
+| ------------ | ------------------------------------------------------------ |
+| `ValueError` | if any endpoint is NaT, or if an end falls before its start. |
+| `TypeError`  | if timezone-aware and timezone-naive endpoints are mixed.    |
 
 Examples:
 
