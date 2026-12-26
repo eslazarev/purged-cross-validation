@@ -2437,6 +2437,8 @@ Plan is listed under the published version it shipped in.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><code>min_track_record_length</code> raises <code>ValueError</code> instead of a bare
+  <code>OverflowError</code> when <code>observed_sharpe</code> is so large that its square overflows.</li>
 <li>The LCL example links to the benchmark summary and explains that the
   results cover 20 samples of 60 households each. The reproduction command
   includes the required <code>--raw-dir</code> argument.</li>
