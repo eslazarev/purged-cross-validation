@@ -472,7 +472,11 @@ def min_track_record_length(
     # wrongly inflate the requirement.
     if z_target <= 0:
         return 2.0
-    denom_sq = 1 - skew * observed_sharpe + (kurtosis - 1) / 4 * observed_sharpe**2
+    # np.float64 so an extreme moment overflows to inf (rejected below) rather
+    # than raising a bare OverflowError from Python float arithmetic.
+    with np.errstate(over="ignore", invalid="ignore"):
+        sr = np.float64(observed_sharpe)
+        denom_sq = float(1 - skew * sr + (kurtosis - 1) / 4 * sr**2)
     if not np.isfinite(denom_sq) or denom_sq <= 0:
         raise ValueError(
             f"PSR denominator is non-positive ({denom_sq:.4g}); the input "
