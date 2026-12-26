@@ -366,3 +366,62 @@ def test_ordinary_timedelta_times_match_the_plain_window() -> None:
     times = pd.Series(pd.to_timedelta(np.arange(6), unit="D"))
     kept = apply_embargo(np.array([0, 2, 3, 4, 5]), np.array([1]), times, times, embargo="36h")
     np.testing.assert_array_equal(kept, [0, 3, 4, 5])
+
+
+def test_nanosecond_embargo_on_earliest_second_times_rounds_up() -> None:
+    """A sub-second embargo on very early second times ends one second later.
+
+    pandas 3.1 raises for these times, so the window end is computed in
+    seconds. Rounding the embargo up embargoes row 1, which is safe.
+    """
+    earliest = -(2**62)
+    times = np.array([earliest, earliest + 1, earliest + 2], dtype="datetime64[s]")
+    kept = apply_embargo(np.array([1, 2]), np.array([0]), times, times, embargo="1ns")
+    np.testing.assert_array_equal(kept, [2])
+    assert apply_embargo(np.array([1, 2]), np.array([0]), times, times, embargo="2s").size == 0
+
+
+def test_capped_window_keeps_no_finer_prediction_time_inside_the_embargo() -> None:
+    """Row 2 at 2.4 s lies inside the 1.5 s embargo after the test end at 1 s."""
+    evaluation = np.array(
+        [
+            "1500-01-01T00:00:00",
+            "1500-01-01T00:00:01",
+            "1500-01-01T00:00:03",
+            "1500-01-01T00:00:04",
+        ],
+        dtype="datetime64[s]",
+    )
+    prediction = np.array(
+        [
+            "1500-01-01T00:00:00.000",
+            "1500-01-01T00:00:00.500",
+            "1500-01-01T00:00:02.400",
+            "1500-01-01T00:00:03.500",
+        ],
+        dtype="datetime64[ms]",
+    )
+    embargo = pd.Timedelta("1.5s").as_unit("ns")
+    kept = apply_embargo(np.array([2, 3]), np.array([1]), prediction, evaluation, embargo=embargo)
+    np.testing.assert_array_equal(kept, [3])
+
+
+def test_capped_window_ends_add_whole_days_to_month_times() -> None:
+    """Month and year times have no fixed tick, so the cap works in days."""
+    months = np.array(["2020-01", "2020-02"], dtype="datetime64[M]")
+    ends = _capped_window_ends(months, pd.Timedelta("40D"))
+    np.testing.assert_array_equal(ends, np.array(["2020-02-10", "2020-03-12"], dtype="M8[D]"))
+
+
+@pytest.mark.parametrize("unit", ["M", "Y"])
+def test_duration_embargo_on_month_and_year_times_matches_day_times(unit: str) -> None:
+    """``datetime64[M]`` and ``[Y]`` times embargo the same rows as the same days."""
+    prediction = np.arange(24).astype(f"M8[{unit}]")
+    evaluation = prediction + np.array(1, dtype=f"m8[{unit}]")
+    train, test = np.arange(12, 24), np.arange(6, 12)
+    kept = apply_embargo(train, test, prediction, evaluation, embargo="40D")
+    as_days = apply_embargo(
+        train, test, prediction.astype("M8[D]"), evaluation.astype("M8[D]"), embargo="40D"
+    )
+    np.testing.assert_array_equal(kept, as_days)
+    assert kept.size < train.size

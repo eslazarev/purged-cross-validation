@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from purgedcv._time import horizons_overlap, parse_horizon, validate_times
+from purgedcv._time import _AMBIGUOUS_OFFSETS, horizons_overlap, parse_horizon, validate_times
 
 T = pd.Timestamp
 
@@ -40,7 +40,19 @@ class TestParseHorizon:
     def test_zero_horizon_allowed(self) -> None:
         assert parse_horizon("0D") == pd.Timedelta(0)
 
-    @pytest.mark.parametrize("value", ["NaT", "nat", "nan", np.timedelta64("NaT")])
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "NaT",
+            "nat",
+            "nan",
+            np.timedelta64("NaT"),
+            pd.NaT,
+            float("nan"),
+            pd.NA,
+            np.datetime64("NaT", "ns"),
+        ],
+    )
     def test_rejects_missing_horizon(self, value: object) -> None:
         with pytest.raises(ValueError, match="non-missing"):
             parse_horizon(value)  # type: ignore[arg-type]
@@ -60,6 +72,30 @@ class TestParseHorizon:
     def test_rejects_calendar_year(self) -> None:
         with pytest.raises(ValueError, match="ambiguous"):
             parse_horizon("Y")
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            *sorted(_AMBIGUOUS_OFFSETS),
+            "1M",
+            "2Y",
+            "1ME",
+            "1Q",
+            "1MS",
+            "2MS",
+            " 1MS ",
+            "-1MS",
+            "1.5MS",
+            ".5MS",
+        ],
+    )
+    def test_rejects_every_calendar_unit_with_or_without_count(self, value: str) -> None:
+        with pytest.raises(ValueError, match="calendar-ambiguous"):
+            parse_horizon(value)
+
+    @pytest.mark.parametrize(("value", "expected"), [("1ms", 1), ("2ms", 2), ("30ms", 30)])
+    def test_lowercase_ms_stays_milliseconds(self, value: str, expected: int) -> None:
+        assert parse_horizon(value) == pd.Timedelta(milliseconds=expected)
 
     def test_rejects_garbage_string(self) -> None:
         with pytest.raises(ValueError):

@@ -118,12 +118,12 @@ def test_user_story_optuna_recorder_feeds_deflated_sharpe() -> None:
 def test_user_story_effective_n_trials_rescues_dsr() -> None:
     """User Story: a 6000-trial TPE search is heavily autocorrelated. Feeding
     the raw count to DSR over-deflates it toward zero; the effective count
-    collapses to a few hundred and DSR becomes informative again."""
+    collapses to under a hundred and DSR becomes informative again."""
     rng = np.random.default_rng(123)
     # Correlated trial-Sharpe path (random walk stands in for a TPE trajectory).
     trial_sharpes = np.cumsum(rng.standard_normal(6000)) * 0.01
     n_eff = effective_n_trials(trial_sharpes)
-    assert 1 <= n_eff < 6000
+    assert 1 <= n_eff < 100
 
     returns = rng.normal(0.0015, 0.01, 504)
     dsr_raw = deflated_sharpe_ratio(returns, n_trials=6000, var_sharpe=0.02**2)
@@ -233,5 +233,31 @@ def test_user_story_dsr_input_shapes_and_huge_search(run_fresh: Callable[[str], 
         huge = deflated_sharpe_ratio(returns, n_trials=10**16, var_sharpe=0.01)
         assert 0.0 <= huge < one
         assert 0.0 <= deflated_sharpe_ratio(returns, n_trials=10**308, var_sharpe=0.01) <= huge
+        print("OK")
+        """)
+
+
+@pytest.mark.e2e
+def test_user_story_metric_edge_inputs_fail_clearly(run_fresh: Callable[[str], None]) -> None:
+    """User Story: a researcher feeds edge inputs to the Sharpe tools. Each one
+    gives a clear error or a well-defined value instead of a raw overflow or
+    a track record length that PSR itself would reject."""
+    run_fresh("""\
+        import math
+        import numpy as np
+        import pytest
+        from purgedcv import effective_n_trials, min_track_record_length, minimum_backtest_length
+
+        for alpha in (0.05, 0.6):
+            with pytest.raises(ValueError, match="non-positive"):
+                min_track_record_length(0.5, 0.2, alpha, 10.0, 3.0)
+            with pytest.raises(ValueError, match="non-finite"):
+                min_track_record_length(1e300, 0.0, alpha, 0.0, 3.0)
+        assert min_track_record_length(0.5, 0.2, 0.6, 0.0, 3.0) == 2.0
+        assert math.isinf(minimum_backtest_length(10, target_sharpe=1e-200))
+        with pytest.raises(ValueError, match="n_trials must be at least 1"):
+            minimum_backtest_length(0)
+        with pytest.raises(ValueError, match="too large"):
+            effective_n_trials(np.array([1e300, -1e300, 1e300]))
         print("OK")
         """)

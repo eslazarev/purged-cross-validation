@@ -24,6 +24,7 @@ Plan is listed under the published version it shipped in.
 
 - `min_track_record_length` raises `ValueError` instead of a bare
   `OverflowError` when `observed_sharpe` is so large that its square overflows.
+  This also holds for `alpha >= 0.5`.
 - The LCL example links to the benchmark summary and explains that the
   results cover 20 samples of 60 households each. The reproduction command
   includes the required `--raw-dir` argument.
@@ -59,7 +60,33 @@ Plan is listed under the published version it shipped in.
 - A duration embargo that runs past the latest representable time now ends
   at that time, also for coarse units such as `datetime64[s]`, for
   big-endian times and for `timedelta64` times. Before, `apply_embargo` and `assert_embargo_respected`
-  raised `OverflowError` near `pd.Timestamp.max`.
+  raised `OverflowError` near `pd.Timestamp.max`, and pandas 3.1 raised
+  `OutOfBoundsDatetime` or `OutOfBoundsTimedelta`. Under pandas 3.1, a
+  nanosecond embargo on `datetime64[s]` times before 1678 also raised
+  `OutOfBoundsDatetime`.
+- When such a window end is computed in the unit of `evaluation_times`, an
+  embargo that is not a whole number of that unit now rounds up. Before, it
+  rounded down, so a `prediction_times` row in a finer unit could stay in
+  training inside the embargo.
+- `parse_horizon` rejects a calendar unit after a count, such as `"1MS"`,
+  `"2MS"` or `"1M"`, as calendar-ambiguous. Before, pandas read `"1MS"` as
+  one millisecond, so `purge_horizon="1MS"` purged almost nothing.
+  Lowercase `"1ms"` is still one millisecond.
+- `parse_horizon(pd.NaT)` raises `ValueError`, like the string `"NaT"`.
+  Before, a splitter or diagnostic given `purge_horizon=pd.NaT` raised
+  `TypeError`. `float("nan")`, `pd.NA` and `np.datetime64("NaT")` raise
+  the same `ValueError`, also as `embargo`.
+- `min_track_record_length` rejects moments that make the PSR denominator
+  non-positive for every `alpha`. Before, `alpha >= 0.5` returned `2.0`
+  for such moments.
+- `minimum_backtest_length` returns `inf` for a very small `target_sharpe`
+  such as `1e-200` instead of raising `OverflowError`. An invalid
+  `n_trials` in `minimum_backtest_length`, `deflated_sharpe_ratio` and
+  `deflated_sharpe_ratio_full` now gives the same message as the
+  splitters, `n_trials must be at least 1`.
+- `effective_n_trials` raises a clear `ValueError` when the values are so
+  large that their variance overflows. Before, it raised
+  `cannot convert float NaN to integer`.
 - `default_backtest_metrics`, `probabilistic_sharpe_ratio` and the deflated
   Sharpe functions reject a matrix of several paths. A `(1, n)` or `(n, 1)`
   array is still one path. Before, a matrix was flattened and scored as one

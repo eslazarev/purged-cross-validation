@@ -20,7 +20,7 @@ flowchart TB
         direction TB
         splitters["Splitters · sklearn protocol<br/>WalkForwardSplit (D5.1)<br/>PurgedKFold (D5.2)<br/>PurgedGroupKFold (D5.3)<br/>CombinatorialPurgedCV (D5.4)"]
         paths["reconstruct_paths /<br/>backtest_paths (D6)"]
-        metrics["Statistical metrics (D7)<br/>probabilistic_sharpe_ratio<br/>deflated_sharpe_ratio<br/>min_track_record_length"]
+        metrics["Statistical metrics (D7)<br/>probabilistic_sharpe_ratio<br/>deflated_sharpe_ratio<br/>min_track_record_length<br/>minimum_backtest_length<br/>effective_n_trials"]
         diagnostics["Diagnostics (D8)<br/>audit_splitter<br/>compute_overlap_fraction<br/>assert_no_temporal_leakage<br/>assert_groups_disjoint<br/>assert_embargo_respected"]
     end
 
@@ -94,7 +94,8 @@ src/purgedcv/
 ├── _intervals.py        half-open / closed interval merges
 ├── _time.py             HorizonLike, parse_horizon, validate_times, horizons_overlap
 ├── _metrics.py          probabilistic_sharpe_ratio, deflated_sharpe_ratio,
-│                        min_track_record_length
+│                        min_track_record_length, minimum_backtest_length,
+│                        effective_n_trials
 ├── _typing.py           ArrayLike1D, NDArrayAny, TimesLike
 ├── diagnostics.py       public assertions and per-fold audit report
 ├── exceptions.py        TemporalCVError tree

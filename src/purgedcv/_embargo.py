@@ -19,7 +19,6 @@ from ._typing import NDArrayAny, TimesLike
 
 _FLOAT_NOISE_ULPS = 4
 _INT64_MAX = int(np.iinfo(np.int64).max)
-_ATTOSECONDS_PER_NS = 10**9
 _ATTOSECONDS_PER_UNIT = {
     "W": 7 * 86_400 * 10**18,
     "D": 86_400 * 10**18,
@@ -33,6 +32,9 @@ _ATTOSECONDS_PER_UNIT = {
     "fs": 10**3,
     "as": 1,
 }
+# pandas 3.0 raises OverflowError for an out-of-range window end, and
+# pandas 3.1 raises OutOfBoundsDatetime or OutOfBoundsTimedelta instead.
+_OVERFLOW_ERRORS = (OverflowError, pd.errors.OutOfBoundsDatetime, pd.errors.OutOfBoundsTimedelta)
 
 
 def _validate_embargo_modes(
@@ -48,10 +50,6 @@ def _validate_embargo_modes(
             "supply at most one."
         )
 
-    if embargo is not None:
-        missing = pd.isna(embargo)
-        if isinstance(missing, (bool, np.bool_)) and bool(missing):
-            raise ValueError("embargo must be non-missing, got NaT.")
     duration = parse_horizon(embargo) if embargo is not None else None
     observations = (
         _validate_integer("embargo_observations", embargo_observations, minimum=0)
@@ -223,13 +221,13 @@ def _fraction_embargo_rows(n_samples: int, fraction: float) -> int:
 def _embargo_window_ends(starts: NDArrayAny, duration: pd.Timedelta) -> NDArrayAny:
     """Return ``starts + duration``, capped at the latest time the dtype can hold.
 
-    A window that would run past that time ends there instead of raising
-    ``OverflowError``: no prediction time can lie beyond it anyway.
+    A window that would run past that time ends there instead of raising:
+    no prediction time can lie beyond it anyway.
     """
     try:
         ends: NDArrayAny = starts + duration
         return ends
-    except OverflowError:
+    except _OVERFLOW_ERRORS:
         return _capped_window_ends(starts, duration)
 
 
@@ -243,14 +241,25 @@ def _capped_window_ends(starts: NDArrayAny, duration: pd.Timedelta) -> NDArrayAn
     The dtype kind stays the same, so timedelta times get timedelta ends.
     """
     unit, count = np.datetime_data(starts.dtype)
+    if starts.dtype.kind == "M" and unit in ("Y", "M"):
+        # Months and years have no fixed tick length, so add in whole days.
+        starts = starts.astype("M8[D]")
+        unit, count = "D", 1
     native = np.dtype(f"{starts.dtype.kind}8[{count}{unit}]")
     ticks = starts.astype(native).view(np.int64)
-    # Rounding the duration down to whole ticks is exact here: every time in
-    # this dtype is a whole number of ticks.
-    remaining = duration.value * _ATTOSECONDS_PER_NS // (_ATTOSECONDS_PER_UNIT[unit] * count)
+    # Round the duration up to whole ticks: prediction times can be finer
+    # than this dtype, and a shorter window would keep a row inside it.
+    remaining = -(-_duration_attoseconds(duration) // (_ATTOSECONDS_PER_UNIT[unit] * count))
     while remaining > 0 and (ticks < _INT64_MAX).any():
         step = min(remaining, _INT64_MAX)
         ticks = np.where(ticks <= _INT64_MAX - step, ticks + step, _INT64_MAX)
         remaining -= step
     capped: NDArrayAny = ticks.view(native)
     return capped
+
+
+def _duration_attoseconds(duration: pd.Timedelta) -> int:
+    """Return ``duration`` as an exact count of attoseconds."""
+    step = duration.to_timedelta64()
+    unit, count = np.datetime_data(step.dtype)
+    return int(step.view(np.int64)) * _ATTOSECONDS_PER_UNIT[unit] * count

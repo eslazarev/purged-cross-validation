@@ -6,10 +6,11 @@ import itertools
 
 import numpy as np
 import pytest
-from scipy import stats
+from scipy import signal, stats
 
 from purgedcv._metrics import (
     _expected_max_z,
+    _sharpe_moments,
     deflated_sharpe_ratio,
     effective_n_trials,
     min_track_record_length,
@@ -361,35 +362,36 @@ class TestDeflatedSharpeRatioFull:
 
 
 class TestMinTrackRecordLength:
-    def test_inversion_with_psr(self) -> None:
-        """min_track_record_length(SR_hat, target, alpha, ...) returns n*
-        such that PSR(returns_of_length_n*) >= 1 - alpha at the same
-        skew/kurtosis. Verify by reconstructing a returns series of that
-        length and confirming PSR meets the threshold."""
-        observed_sharpe = 0.5
-        target_sharpe = 0.2
+    def test_reference_value(self) -> None:
+        """z = 1.6449, denominator sqrt(1.125): ceil(33.82) + 1 = 35 observations."""
+        assert min_track_record_length(0.5, 0.2, 0.05, 0.0, 3.0) == 35.0
+
+    @pytest.mark.parametrize("seed", range(4))
+    @pytest.mark.parametrize("n", [30, 61, 250])
+    def test_inverts_psr_at_the_boundary(self, seed: int, n: int) -> None:
+        """PSR(target) clears 1 - alpha exactly when the series is at least MinTRL long.
+
+        The target sits just below and just above the value where PSR equals
+        1 - alpha for this series, so MinTRL is ``n`` on one side and ``n + 1``
+        on the other. An off-by-one in MinTRL breaks one of the two sides.
+        """
         alpha = 0.05
-        skew = 0.0
-        kurt = 3.0
-        n_star = min_track_record_length(
-            observed_sharpe=observed_sharpe,
-            target_sharpe=target_sharpe,
-            alpha=alpha,
-            skew=skew,
-            kurtosis=kurt,
-        )
-        assert n_star >= 2  # always at least 2 observations
-        # Inverse check: construct returns of length n_star with the
-        # given moments, compute PSR, verify >= 1 - alpha.
-        z_target = stats.norm.ppf(1 - alpha)
-        denom = np.sqrt(1 - skew * observed_sharpe + (kurt - 1) / 4 * observed_sharpe**2)
-        # PSR(returns_of_n_star) z-stat = (SR_hat - target) * sqrt(n_star - 1) / denom
-        # We need this >= z_target, i.e. (n_star - 1) >= (z_target * denom / (SR_hat - target))^2
-        # min_n - 1 >= (z_target * denom / sr_diff)^2
-        # min_n = ceil((z_target * denom / sr_diff)^2) + 1
-        sr_diff = observed_sharpe - target_sharpe
-        expected_n_minus_1 = (z_target * denom / sr_diff) ** 2
-        assert abs((n_star - 1) - expected_n_minus_1) < 1.0  # ceiling rounding
+        returns = np.random.default_rng(seed).normal(0.1, 1.0, n)
+        sharpe, skew, kurt = _sharpe_moments(returns)
+        denominator = np.sqrt(1 - skew * sharpe + (kurt - 1) / 4 * sharpe**2)
+        boundary = sharpe - stats.norm.ppf(1 - alpha) * denominator / np.sqrt(n - 1)
+        for target, expected_length in ((boundary - 1e-9, n), (boundary + 1e-9, n + 1)):
+            length = min_track_record_length(sharpe, target, alpha, skew, kurt)
+            assert length == expected_length
+            psr_clears = probabilistic_sharpe_ratio(returns, target) >= 1 - alpha
+            assert psr_clears == (n >= length)
+
+    @pytest.mark.parametrize("skew", [2.25, 5.0])
+    @pytest.mark.parametrize("alpha", [0.05, 0.5, 0.9])
+    def test_rejects_non_positive_psr_denominator(self, skew: float, alpha: float) -> None:
+        """skew 2.25 makes the denominator exactly 0 at Sharpe 0.5; every alpha rejects it."""
+        with pytest.raises(ValueError, match="non-positive"):
+            min_track_record_length(0.5, 0.2, alpha, skew, 3.0)
 
     def test_increases_as_observed_approaches_target(self) -> None:
         """If observed_sharpe is barely above target, you need a LONGER
@@ -481,13 +483,14 @@ class TestMinTrackRecordLength:
                 kurtosis=3.0,
             )
 
-    def test_overflowing_moments_raise_value_error(self) -> None:
+    @pytest.mark.parametrize("alpha", [0.05, 0.5])
+    def test_overflowing_moments_raise_value_error(self, alpha: float) -> None:
         """An observed Sharpe whose square overflows is a ValueError, not an OverflowError."""
         with pytest.raises(ValueError, match="PSR denominator"):
             min_track_record_length(
                 observed_sharpe=1e300,
                 target_sharpe=0.0,
-                alpha=0.05,
+                alpha=alpha,
                 skew=0.0,
                 kurtosis=3.0,
             )
@@ -586,6 +589,15 @@ class TestEffectiveNTrials:
         n_high = effective_n_trials(ar1(0.95, 1000))
         assert n_high < n_low
 
+    def test_ar1_count_matches_integrated_autocorrelation_time(self) -> None:
+        """AR(1) with phi 0.5 has tau = (1 + phi) / (1 - phi) = 3, so n_eff is near n / 3."""
+        x = signal.lfilter([1.0], [1.0, -0.5], np.random.default_rng(0).standard_normal(20000))
+        assert 5000 <= effective_n_trials(x) <= 8000
+
+    def test_rejects_values_whose_variance_overflows(self) -> None:
+        with pytest.raises(ValueError, match="too large"):
+            effective_n_trials(np.array([1e300, -1e300, 1e300]))
+
     def test_constant_series_is_one(self) -> None:
         assert effective_n_trials(np.full(100, 2.5)) == 1
 
@@ -631,9 +643,17 @@ class TestEffectiveNTrials:
 
 class TestMinimumBacktestLength:
     def test_reference_value_matches_paper(self) -> None:
-        """Bailey, Borwein, Lopez de Prado & Zhu (2014) Table 1: 10 trials at an
-        annualised Sharpe of 1 need roughly 2.5 years of backtest."""
-        assert minimum_backtest_length(10, target_sharpe=1.0) == pytest.approx(2.48, abs=0.05)
+        """Bailey, Borwein, Lopez de Prado & Zhu (2014) state that with only
+        5 years of data no more than 45 independent configurations should be
+        tried, so MinBTL(45 trials, Sharpe 1) is 5 years."""
+        assert minimum_backtest_length(45, target_sharpe=1.0) == pytest.approx(5.0, abs=0.01)
+
+    def test_regression_value_for_ten_trials(self) -> None:
+        """Regression value of this formula, not a value quoted from the paper."""
+        assert minimum_backtest_length(10, target_sharpe=1.0) == pytest.approx(2.4794, abs=1e-4)
+
+    def test_tiny_target_gives_infinity_not_overflow(self) -> None:
+        assert minimum_backtest_length(10, target_sharpe=1e-200) == float("inf")
 
     def test_increases_with_more_trials(self) -> None:
         """More configurations tried -> a larger chance maximum -> a longer
@@ -683,7 +703,7 @@ class TestMinimumBacktestLength:
             minimum_backtest_length(True)  # bool is not a trial count
 
     def test_rejects_trials_below_one(self) -> None:
-        with pytest.raises(ValueError, match="n_trials must be >= 1"):
+        with pytest.raises(ValueError, match="n_trials must be at least 1"):
             minimum_backtest_length(0)
 
     def test_rejects_non_positive_or_non_finite_target(self) -> None:
