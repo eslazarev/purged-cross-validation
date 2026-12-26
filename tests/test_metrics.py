@@ -483,6 +483,18 @@ class TestMinTrackRecordLength:
                 kurtosis=3.0,
             )
 
+    @pytest.mark.parametrize("alpha", [0.05, 0.5])
+    def test_overflowing_moments_raise_value_error(self, alpha: float) -> None:
+        """An observed Sharpe whose square overflows is a ValueError, not an OverflowError."""
+        with pytest.raises(ValueError, match="PSR denominator"):
+            min_track_record_length(
+                observed_sharpe=1e300,
+                target_sharpe=0.0,
+                alpha=alpha,
+                skew=0.0,
+                kurtosis=3.0,
+            )
+
     def test_alpha_at_or_above_half_needs_minimum_track_record(self) -> None:
         assert (
             min_track_record_length(

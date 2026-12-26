@@ -127,14 +127,18 @@ def probabilistic_sharpe_ratio(
 
 
 def _psr_denominator_sq(sharpe: float, skew: float, kurt: float) -> float:
-    """Return the squared PSR denominator, or raise if it is not positive.
+    """Return the squared PSR denominator, or raise if it is not positive and finite.
 
     PSR and its inverse, the minimum track record length, share this term.
     """
-    denominator_sq = 1 - skew * sharpe + (kurt - 1) / 4 * sharpe**2
+    # np.float64 so an extreme moment overflows to inf (rejected below) rather
+    # than raising a bare OverflowError from Python float arithmetic.
+    with np.errstate(over="ignore", invalid="ignore"):
+        sr = np.float64(sharpe)
+        denominator_sq = float(1 - skew * sr + (kurt - 1) / 4 * sr**2)
     if not np.isfinite(denominator_sq) or denominator_sq <= 0:
         raise ValueError(
-            f"PSR denominator is non-positive ({denominator_sq:.4g}); the "
+            f"PSR denominator is non-positive or non-finite ({denominator_sq:.4g}); the "
             "input distribution's higher moments are too extreme for the "
             "Gaussian approximation."
         )

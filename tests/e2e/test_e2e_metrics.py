@@ -251,6 +251,8 @@ def test_user_story_metric_edge_inputs_fail_clearly(run_fresh: Callable[[str], N
         for alpha in (0.05, 0.6):
             with pytest.raises(ValueError, match="non-positive"):
                 min_track_record_length(0.5, 0.2, alpha, 10.0, 3.0)
+            with pytest.raises(ValueError, match="non-finite"):
+                min_track_record_length(1e300, 0.0, alpha, 0.0, 3.0)
         assert min_track_record_length(0.5, 0.2, 0.6, 0.0, 3.0) == 2.0
         assert math.isinf(minimum_backtest_length(10, target_sharpe=1e-200))
         with pytest.raises(ValueError, match="n_trials must be at least 1"):

@@ -22,6 +22,9 @@ Plan is listed under the published version it shipped in.
 
 ### Fixed
 
+- `min_track_record_length` raises `ValueError` instead of a bare
+  `OverflowError` when `observed_sharpe` is so large that its square overflows.
+  This also holds for `alpha >= 0.5`.
 - The LCL example links to the benchmark summary and explains that the
   results cover 20 samples of 60 households each. The reproduction command
   includes the required `--raw-dir` argument.
